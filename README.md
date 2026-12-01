@@ -181,6 +181,8 @@ built:
   and deduplication
 - [ADR-0002](docs/adr/0002-plugin-interfaces.md) — the Scanner, Notifier, and
   Target contracts
+- [ADR-0003](docs/adr/0003-configuration-and-credentials.md) — configuration
+  layering, and why a credential is never written in a config file
 
 Disagreeing with one of these is welcome. Open an issue referencing its number.
 
