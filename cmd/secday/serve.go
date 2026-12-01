@@ -81,7 +81,8 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 				return exitUsage
 			}
 		}
-		if srv, err = server.New(cfg.Server, db, cfg.Resolve(cfg.Halt), token); err != nil {
+		opts := server.Options{StaleAfter: cfg.StaleAfter}
+		if srv, err = server.New(cfg.Server, db, cfg.Resolve(cfg.Halt), token, opts); err != nil {
 			fmt.Fprintf(stderr, "secday: %v\n", err)
 			return exitUsage
 		}

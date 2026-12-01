@@ -37,6 +37,13 @@ type Config struct {
 	Token  secret.Ref `yaml:"token"`
 }
 
+// Options carry what the server needs from the rest of the configuration.
+type Options struct {
+	// StaleAfter mirrors the project's stale_after, so the dashboard can say
+	// which targets stopped reporting. Zero disables the banner.
+	StaleAfter time.Duration
+}
+
 // Server serves the API.
 type Server struct {
 	cfg      Config
@@ -46,12 +53,14 @@ type Server struct {
 	limiter  *limiter
 	mux      *http.ServeMux
 	http     *http.Server
+
+	staleAfter time.Duration
 }
 
 // New builds a server, refusing a configuration that would expose it.
 //
 // token may be empty only when the listen address is loopback.
-func New(cfg Config, db *store.DB, haltPath string, token secret.Value) (*Server, error) {
+func New(cfg Config, db *store.DB, haltPath string, token secret.Value, opts Options) (*Server, error) {
 	if cfg.Listen == "" {
 		cfg.Listen = DefaultListen
 	}
@@ -69,10 +78,12 @@ func New(cfg Config, db *store.DB, haltPath string, token secret.Value) (*Server
 
 	s := &Server{
 		cfg: cfg, db: db, haltPath: haltPath, token: token,
-		limiter: newLimiter(60, time.Minute),
-		mux:     http.NewServeMux(),
+		staleAfter: opts.StaleAfter,
+		limiter:    newLimiter(60, time.Minute),
+		mux:        http.NewServeMux(),
 	}
 	s.routes()
+	s.uiRoutes()
 	s.http = &http.Server{
 		Handler: s.mux,
 		// A client that opens a connection and says nothing must not be able

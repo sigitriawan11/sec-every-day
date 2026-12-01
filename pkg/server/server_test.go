@@ -34,7 +34,7 @@ func serve(t *testing.T, token secret.Value) (*httptest.Server, *store.DB, strin
 	t.Helper()
 	db, haltPath := newDB(t)
 
-	s, err := New(Config{Listen: DefaultListen}, db, haltPath, token)
+	s, err := New(Config{Listen: DefaultListen}, db, haltPath, token, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestRefusesToLeaveLoopbackWithoutAToken(t *testing.T) {
 	db, haltPath := newDB(t)
 
 	for _, addr := range []string{"0.0.0.0:7777", ":7777", "203.0.113.10:7777", "[::]:7777"} {
-		if _, err := New(Config{Listen: addr}, db, haltPath, secret.Value{}); err == nil {
+		if _, err := New(Config{Listen: addr}, db, haltPath, secret.Value{}, Options{}); err == nil {
 			t.Errorf("%s was accepted with no token", addr)
 		} else if !strings.Contains(err.Error(), "refusing") {
 			t.Errorf("%s: the error does not say it refused: %v", addr, err)
@@ -83,7 +83,7 @@ func TestRefusesToLeaveLoopbackWithoutAToken(t *testing.T) {
 
 	// With a token, the same addresses are allowed.
 	for _, addr := range []string{"0.0.0.0:7777", "203.0.113.10:7777"} {
-		if _, err := New(Config{Listen: addr}, db, haltPath, secret.NewValue(testToken)); err != nil {
+		if _, err := New(Config{Listen: addr}, db, haltPath, secret.NewValue(testToken), Options{}); err != nil {
 			t.Errorf("%s with a token was refused: %v", addr, err)
 		}
 	}
@@ -92,7 +92,7 @@ func TestRefusesToLeaveLoopbackWithoutAToken(t *testing.T) {
 func TestLoopbackNeedsNoToken(t *testing.T) {
 	db, haltPath := newDB(t)
 	for _, addr := range []string{"127.0.0.1:7777", "localhost:7777", "[::1]:7777"} {
-		if _, err := New(Config{Listen: addr}, db, haltPath, secret.Value{}); err != nil {
+		if _, err := New(Config{Listen: addr}, db, haltPath, secret.Value{}, Options{}); err != nil {
 			t.Errorf("%s was refused: %v", addr, err)
 		}
 	}
@@ -102,7 +102,7 @@ func TestLoopbackNeedsNoToken(t *testing.T) {
 // that direction is the expensive mistake.
 func TestUnknownHostnameIsTreatedAsExposed(t *testing.T) {
 	db, haltPath := newDB(t)
-	if _, err := New(Config{Listen: "secday.internal:7777"}, db, haltPath, secret.Value{}); err == nil {
+	if _, err := New(Config{Listen: "secday.internal:7777"}, db, haltPath, secret.Value{}, Options{}); err == nil {
 		t.Fatal("a hostname that could resolve anywhere was treated as loopback")
 	}
 }
@@ -308,7 +308,7 @@ func TestResponsesAreNotSniffable(t *testing.T) {
 
 func TestServeStopsWithTheContext(t *testing.T) {
 	db, haltPath := newDB(t)
-	s, err := New(Config{Listen: "127.0.0.1:0"}, db, haltPath, secret.Value{})
+	s, err := New(Config{Listen: "127.0.0.1:0"}, db, haltPath, secret.Value{}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

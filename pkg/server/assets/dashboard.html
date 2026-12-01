@@ -1,0 +1,78 @@
+{{define "dashboard"}}
+{{if .Halt.Engaged}}
+<div class="banner alarm">
+  <strong>Scanning is halted.</strong> {{.Halt.Describe}}<br>
+  <span class="dim">Nothing is being examined, so the picture below is as old as the halt.</span>
+</div>
+{{end}}
+
+{{if .FailedScans}}
+<div class="banner alarm">
+  <strong>{{len .FailedScans}} scan(s) did not complete.</strong>
+  <span class="dim">The result for those targets is unknown, not clean.</span>
+  <table style="margin-top:.5rem">
+    <tr><th>Target</th><th>Scanner</th><th>Why</th></tr>
+    {{range .FailedScans}}
+    <tr><td><code>{{.TargetID}}</code></td><td>{{.Scanner}}</td><td class="dim">{{.Err}}</td></tr>
+    {{end}}
+  </table>
+</div>
+{{end}}
+
+{{if .Stale}}
+<div class="banner warn">
+  <strong>{{len .Stale}} target(s) stopped reporting.</strong>
+  <span class="dim">Silence is not the same as safety.</span>
+  <ul>{{range .Stale}}<li>{{.}}</li>{{end}}</ul>
+</div>
+{{end}}
+
+<section>
+  <h2>Open findings &middot; {{len .Findings}}</h2>
+  {{if .Findings}}
+  <table>
+    <tr>
+      <th class="pri">Pri</th><th>Severity</th><th>Finding</th>
+      <th class="hide-narrow">Target</th><th class="hide-narrow">Rule</th>
+    </tr>
+    {{range .Findings}}
+    <tr>
+      <td class="pri">{{.Priority}}</td>
+      <td class="sev-{{.Severity}}">{{.Severity}}</td>
+      <td>{{.Title}}{{if eq .State "regressed"}} <strong class="sev-critical">regressed</strong>{{end}}</td>
+      <td class="hide-narrow"><code>{{.TargetID}}</code></td>
+      <td class="hide-narrow dim">{{.GroupKey}}</td>
+    </tr>
+    {{end}}
+  </table>
+  {{else}}
+  <div class="empty">
+    {{if .EverScanned}}
+      <span class="ok">No open findings.</span>
+      <span class="dim">Last scan completed {{.LastScan.Format "2006-01-02 15:04 MST"}}.</span>
+    {{else}}
+      Nothing has been scanned yet. An empty list here is an absence of
+      evidence, not a clean result.
+    {{end}}
+  </div>
+  {{end}}
+</section>
+
+<section>
+  <h2>Recent scans</h2>
+  {{if .Outcomes}}
+  <table>
+    <tr><th>Target</th><th>Scanner</th><th>Result</th></tr>
+    {{range .Outcomes}}
+    <tr>
+      <td><code>{{.TargetID}}</code></td>
+      <td>{{.Scanner}}</td>
+      <td>{{if .OK}}<span class="ok">completed</span>{{else}}<span class="sev-critical">failed</span> <span class="dim">{{.Err}}</span>{{end}}</td>
+    </tr>
+    {{end}}
+  </table>
+  {{else}}
+  <div class="empty">No scans recorded.</div>
+  {{end}}
+</section>
+{{end}}

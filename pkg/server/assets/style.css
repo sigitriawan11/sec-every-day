@@ -1,0 +1,39 @@
+/* Hand-written, one file, no build step. A security tool with a dependency
+   tree of twelve hundred packages undermines its own argument. */
+:root {
+  --bg: #0f1115; --panel: #171a21; --line: #262b36;
+  --text: #d8dee9; --dim: #8b94a7;
+  --crit: #ff6b6b; --high: #ff9f45; --med: #ffd166; --low: #6fb3ff; --ok: #6bcf7f;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg:#f7f8fa; --panel:#fff; --line:#e2e5ea; --text:#1b1f27; --dim:#5b6472; }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 1.5rem; background: var(--bg); color: var(--text);
+  font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+header { display: flex; align-items: baseline; gap: 1rem; margin-bottom: 1.25rem; }
+h1 { font-size: 1.1rem; margin: 0; letter-spacing: .02em; }
+.dim { color: var(--dim); }
+.banner {
+  padding: .75rem 1rem; border-radius: 6px; margin-bottom: 1rem;
+  border: 1px solid var(--line); background: var(--panel);
+}
+.banner.alarm { border-color: var(--crit); }
+.banner.warn  { border-color: var(--med); }
+section { margin-bottom: 1.5rem; }
+h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 0 0 .5rem; }
+table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+th, td { padding: .5rem .75rem; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--dim); font-weight: 500; font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; }
+tr:last-child td { border-bottom: 0; }
+.pri { font-variant-numeric: tabular-nums; text-align: right; }
+.sev-critical { color: var(--crit); }
+.sev-high     { color: var(--high); }
+.sev-medium   { color: var(--med); }
+.sev-low, .sev-info { color: var(--low); }
+.ok { color: var(--ok); }
+.empty { padding: 1rem; color: var(--dim); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+code { background: rgba(127,127,127,.12); padding: .1rem .35rem; border-radius: 3px; }
+@media (max-width: 640px) { body { padding: 1rem; } .hide-narrow { display: none; } }

@@ -317,8 +317,18 @@ not to encourage it.
 The API is JSON: `/healthz` needs no token and reports nothing about the
 estate, `/api/findings`, `/api/outcomes`, and `/api/halt` do.
 
-Still to come in v0.2: the web UI, and Telegram long polling so Acknowledge
-and Snooze buttons work.
+The dashboard is at `/`: open findings with regressions first, recent scans,
+and banners for a halt, a failed scan, or a target that stopped reporting.
+
+It is Go templates and htmx, both embedded in the binary. No build step, no
+`node_modules`, and htmx is vendored rather than loaded from a CDN — a tool
+that promises never to phone home cannot fetch its own script from somebody
+else's server. The page is served with `default-src 'none'`: a dashboard
+listing your weaknesses should not be able to send them anywhere.
+
+An estate that has never been scanned says so, rather than showing an empty
+list. No findings is what a healthy estate and an unexamined one both look
+like, and only one of them is good news.
 
 ### The kill switch
 
