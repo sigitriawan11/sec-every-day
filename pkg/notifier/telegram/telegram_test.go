@@ -365,19 +365,23 @@ func TestConfigValidation(t *testing.T) {
 	}
 }
 
-func TestMetaDeclaresNonInteractive(t *testing.T) {
+// Interactivity describes the sink's capability, not whether the caller uses
+// it: the CLI simply never consumes Actions, since buttons need a process
+// still running to receive the callback.
+func TestMetaReflectsWhetherTapsCanBeTrusted(t *testing.T) {
 	srv, _ := fakeAPI(t, nil)
-	n := newTestNotifier(t, Config{}, srv)
 
-	m := n.Meta()
-	if m.APIVersion != plugin.APIVersion {
+	withChat := newTestNotifier(t, Config{ChatID: "-100777"}, srv)
+	if m := withChat.Meta(); m.APIVersion != plugin.APIVersion {
 		t.Fatalf("api version = %d", m.APIVersion)
 	}
-	// Buttons need a process still running to receive the callback.
-	if m.Interactive {
-		t.Fatal("the CLI notifier claims to be interactive")
+	// A chat we already write to is a chat whose triage decisions we accept.
+	if !withChat.Meta().Interactive {
+		t.Fatal("a configured chat did not make the notifier interactive")
 	}
-	var _ plugin.Notifier = n
+
+	var _ plugin.Notifier = withChat
+	var _ plugin.InteractiveNotifier = withChat
 }
 
 func TestTokenHintDoesNotExposeTheToken(t *testing.T) {

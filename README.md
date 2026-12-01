@@ -409,9 +409,25 @@ secday scan                       # sends what it finds
 secday scan --no-notify           # stay quiet
 ```
 
-Acknowledge and Snooze buttons are callbacks: Telegram has to reach back into
-something still running, so they arrive with `secday serve` in v0.2. From the
-CLI, notifications are one-way.
+Acknowledge, Snooze and False positive arrive as buttons under single-finding
+messages when `secday serve` is running. They are callbacks — Telegram has to
+reach back into something still running — so from the CLI notifications stay
+one-way.
+
+Taps are accepted **only from the chats you configured**. Anybody who finds
+the bot can message it, and a callback is just a message; without that check
+the triage interface is an unauthenticated write endpoint for anybody who
+knows the bot's name. Every chat the notifier already writes to is allowed
+automatically, and `allowed_chats` adds any others.
+
+They arrive by long polling rather than a webhook. A webhook needs a publicly
+reachable HTTPS endpoint with a certificate, which means exposing the server
+that stays on loopback by default, on a host that often has no public name at
+all.
+
+A tap is the one place this system knows a person's name, so the audit trail
+records `telegram:@someone` rather than the "token-holder" a shared server
+token has to settle for.
 
 A failed scan is sent as its own message, never folded into a findings
 summary — "we could not look" must not be read as "we found nothing".

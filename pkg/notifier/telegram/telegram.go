@@ -64,6 +64,13 @@ type Config struct {
 	// Routes override the default chat for events at or above a severity.
 	Routes []Route `yaml:"routes"`
 
+	// AllowedChats may send triage decisions. Empty means buttons are not
+	// offered at all: anybody who finds the bot can message it, and a
+	// callback is just a message.
+	//
+	// The configured chats are added automatically; this is for any extra.
+	AllowedChats []string `yaml:"allowed_chats"`
+
 	// APIBase exists so tests can point at a local server. It is not
 	// something an operator normally sets.
 	APIBase string `yaml:"api_base"`
@@ -77,6 +84,12 @@ type Notifier struct {
 	client *http.Client
 	// tokenHint is the only form of the credential kept for display.
 	tokenHint string
+	// allowed holds the chat ids permitted to send triage decisions.
+	allowed map[string]bool
+
+	// OnReject reports a tap that was refused or a poll that failed, so a
+	// silent poller is not mistaken for a quiet estate.
+	OnReject func(string)
 }
 
 // New builds a notifier from a config and an already-resolved credential.
@@ -112,16 +125,36 @@ func New(cfg Config, token secret.Value, client *http.Client) (*Notifier, error)
 		client = &http.Client{Timeout: cfg.Timeout}
 	}
 
-	return &Notifier{cfg: cfg, token: token, client: client, tokenHint: token.Hint()}, nil
+	// Every chat the notifier already writes to may also act. Somebody who
+	// receives the alerts is somebody whose triage decision we accept;
+	// requiring the same ids twice would be a step with no safety in it.
+	allowed := map[string]bool{}
+	if cfg.ChatID != "" {
+		allowed[cfg.ChatID] = true
+	}
+	for _, r := range cfg.Routes {
+		if r.ChatID != "" {
+			allowed[r.ChatID] = true
+		}
+	}
+	for _, id := range cfg.AllowedChats {
+		if id = strings.TrimSpace(id); id != "" {
+			allowed[id] = true
+		}
+	}
+
+	return &Notifier{
+		cfg: cfg, token: token, client: client,
+		tokenHint: token.Hint(), allowed: allowed,
+	}, nil
 }
 
 // Meta implements plugin.Notifier.
 func (n *Notifier) Meta() plugin.NotifierMeta {
 	return plugin.NotifierMeta{
-		ID:         n.cfg.ID,
-		APIVersion: plugin.APIVersion,
-		// Buttons need a running process to receive the callback.
-		Interactive: false,
+		ID:          n.cfg.ID,
+		APIVersion:  plugin.APIVersion,
+		Interactive: n.Interactive(),
 	}
 }
 
@@ -135,7 +168,15 @@ func (n *Notifier) Notify(ctx context.Context, ev plugin.Event) error {
 		return nil
 	}
 	chat, thread := n.route(ev)
-	return n.send(ctx, chat, thread, text)
+
+	// Buttons act on one finding, so they are only offered when the message
+	// is about exactly one. A tap on a summary of five would be ambiguous,
+	// and guessing which one it meant is worse than not offering the button.
+	var markup any
+	if n.Interactive() && ev.Kind == plugin.EventFinding && len(ev.Findings) == 1 {
+		markup = keyboard(ev.Findings[0].Fingerprint)
+	}
+	return n.send(ctx, chat, thread, text, markup)
 }
 
 // route picks the chat for an event.
@@ -172,6 +213,7 @@ func (n *Notifier) route(ev plugin.Event) (chatID, threadID string) {
 
 type sendRequest struct {
 	ChatID          string `json:"chat_id"`
+	ReplyMarkup     any    `json:"reply_markup,omitempty"`
 	Text            string `json:"text"`
 	ParseMode       string `json:"parse_mode"`
 	MessageThreadID string `json:"message_thread_id,omitempty"`
@@ -189,13 +231,14 @@ type apiResponse struct {
 	} `json:"parameters"`
 }
 
-func (n *Notifier) send(ctx context.Context, chatID, threadID, text string) error {
+func (n *Notifier) send(ctx context.Context, chatID, threadID, text string, markup any) error {
 	if chatID == "" {
 		return fmt.Errorf("telegram: %s: no chat to send to", n.cfg.ID)
 	}
 
 	body, err := json.Marshal(sendRequest{
 		ChatID:                chatID,
+		ReplyMarkup:           markup,
 		Text:                  text,
 		ParseMode:             "HTML",
 		MessageThreadID:       threadID,
@@ -248,8 +291,7 @@ func (n *Notifier) attempt(ctx context.Context, url string, body []byte) error {
 	}
 	defer resp.Body.Close()
 
-	// Bounded: a confused endpoint must not be able to exhaust memory.
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	raw, err := readLimited(resp)
 	if err != nil {
 		return n.sanitise(err)
 	}
@@ -334,4 +376,10 @@ func backoffFor(err error, attempt int) time.Duration {
 		return maxBackoff
 	}
 	return wait
+}
+
+// readLimited reads a bounded prefix of a response, so a confused endpoint
+// cannot exhaust memory.
+func readLimited(resp *http.Response) ([]byte, error) {
+	return io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 }

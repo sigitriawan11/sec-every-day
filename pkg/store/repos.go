@@ -202,9 +202,10 @@ func (d *DB) UpsertFindings(fs []finding.Finding) error {
 
 // FindingFilter narrows a query.
 type FindingFilter struct {
-	TargetID string
-	State    finding.State
-	Limit    int
+	Fingerprint string
+	TargetID    string
+	State       finding.State
+	Limit       int
 }
 
 // Findings reads stored findings, highest priority first.
@@ -215,6 +216,10 @@ func (d *DB) Findings(f FindingFilter) ([]finding.Finding, error) {
 		FROM findings WHERE 1=1`
 	var args []any
 
+	if f.Fingerprint != "" {
+		query += ` AND fingerprint = ?`
+		args = append(args, f.Fingerprint)
+	}
 	if f.TargetID != "" {
 		query += ` AND target_id = ?`
 		args = append(args, f.TargetID)

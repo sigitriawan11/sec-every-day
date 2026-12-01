@@ -90,6 +90,9 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Triage decisions, where a sink can carry them back.
+	consumeActions(ctx, notifiers, db, stdout, stderr)
+
 	var wg sync.WaitGroup
 	fail := make(chan error, 2)
 
