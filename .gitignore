@@ -1,0 +1,40 @@
+# build output
+/bin/
+/dist/
+secday
+secday.exe
+
+# local state
+*.db
+*.db-shm
+*.db-wal
+/.secday/
+*.local.yaml
+*.local.yml
+
+# scan artefacts — never commit these, they are a map of your weaknesses
+/baselines/*.local.json
+*.sarif
+*.cdx.json
+
+# secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+!testdata/**/*.key
+
+# editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# go
+vendor/
+*.test
+*.out
+
+# local agent settings
+.claude/settings.local.json

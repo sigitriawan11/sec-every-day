@@ -1,0 +1,125 @@
+# Sec Every Day
+
+A security control plane for people who have a handful of servers and repos,
+not a security team.
+
+> **Status: pre-alpha. Nothing is released and nothing is installable yet.**
+> There is no working binary. What exists today is the plan
+> ([ROADMAP.md](ROADMAP.md)) and the decisions behind it
+> ([docs/adr](docs/adr)). If you are looking for something to run in
+> production right now, come back later or watch the repository.
+
+## The problem
+
+If you have five VPSes and eight repositories, every existing option is wrong
+for you:
+
+| Tool | Why it does not fit |
+|---|---|
+| Wazuh | Needs an indexer and roughly 4 GB of RAM |
+| DefectDojo | Built for AppSec teams; has no concept of a server |
+| Dependency-Track | Components only — never looks at your hosts |
+| GitLab Ultimate, GitHub Advanced Security | Expensive, and locked to one platform |
+
+So most people in that position run nothing at all, or run `gitleaks` in CI
+with no aggregation, no lifecycle, and no notification anybody reads.
+
+## What this will be
+
+One binary. It scans, it remembers what it found, and it tells you in Telegram
+when something matters.
+
+```
+secday scan              # run locally or in CI; exits non-zero on new findings
+secday serve             # store findings, track their lifecycle, notify
+secday pentest <target>  # on-demand, explicitly scoped, never scheduled
+```
+
+The scanners themselves are not the point. Trivy, gitleaks, nuclei, and
+osv-scanner already exist and are maintained by larger teams than this one. The
+value is the layer above them:
+
+- **Findings have an identity that survives** line shifts, file moves, scanner
+  upgrades, and dependency bumps — so a CI gate can fail on *new* problems
+  only, and "fixed, then came back" becomes something the system can say.
+- **Deduplication is structural.** Trivy and osv-scanner reporting the same CVE
+  produce one finding, not two alerts.
+- **Correlation across layers.** A leaked credential in a repo, the same
+  credential in use on a host, and that host's database port open to the world
+  are not three medium findings. They are one critical attack path.
+- **Noise control is the product.** Systems like this die because week one
+  ships 400 alerts and week three nobody reads them.
+
+## What this will not be
+
+Stated plainly so nobody is disappointed later:
+
+- Not an agent-based runtime monitor. No eBPF, no file integrity monitoring,
+  no process anomaly detection. That is Wazuh's job.
+- Not a SIEM. We are not ingesting all your logs.
+- Not an automated attack tool. Active testing is user-triggered, scoped to
+  targets you have proven you own, and capped at non-intrusive checks against
+  anything flagged as production. Post-exploitation will never be automated
+  here.
+- Not a hosted service. Self-hosted is the product.
+
+## Design commitments
+
+- **Runs on a 1 GB VPS.** SQLite by default. No Elasticsearch, no broker, no
+  mandatory orchestrator.
+- **Never phones home.** No telemetry, no account, no undocumented outbound
+  request.
+- **The CLI works without the server.** `secday scan` on a laptop is the
+  cheapest possible way to try this.
+- **Portable in and out.** SARIF and CycloneDX, both directions. Users who
+  know they can leave are the ones willing to arrive.
+- **Ten minutes** from `docker compose up` to a real finding in Telegram.
+
+## Where things stand
+
+| Milestone | Scope | Status |
+|---|---|---|
+| v0.1 | Secret and dependency scanning, finding lifecycle, CI gate with baseline diff, Telegram | not started |
+| v0.2 | Server, inventory, TLS, DNS, ports, headers | not started |
+| v0.3 | Containers, IaC, agentless host audit, backups | not started |
+| v0.4 | On-demand pentest | not started |
+| v0.5 | Asset graph, attack paths, canary tokens | not started |
+| v0.6 | Reporting and compliance | not started |
+
+[ROADMAP.md](ROADMAP.md) has the reasoning, and Appendix A lists every planned
+capability with its target release — 161 of them, so that nothing gets quietly
+dropped.
+
+## Decisions
+
+Things that are expensive to reverse are settled in writing before they are
+built:
+
+- [ADR-0001](docs/adr/0001-finding-model.md) — finding identity, lifecycle,
+  and deduplication
+- [ADR-0002](docs/adr/0002-plugin-interfaces.md) — the Scanner, Notifier, and
+  Target contracts
+
+Disagreeing with one of these is welcome. Open an issue referencing its number.
+
+## Contributing
+
+Too early for a process document. The most useful thing right now is telling us
+where the plan is wrong — particularly ADR-0001, since everything else is built
+on it.
+
+When code starts landing, the order of value is: finding management first
+(the part that cannot be borrowed from any existing tool), then scanner
+adapters, then documentation.
+
+## Security
+
+This tool holds credentials for every server it watches, and its database is a
+map of your weaknesses. That is taken seriously — see [SECURITY.md](SECURITY.md)
+for the threat model and how to report a vulnerability.
+
+## Licence
+
+[Apache 2.0](LICENSE). Chosen over AGPL because this is software meant to be
+installed inside other people's infrastructure, and over MIT for its explicit
+patent grant.
