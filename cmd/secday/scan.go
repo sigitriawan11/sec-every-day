@@ -19,6 +19,7 @@ import (
 	"github.com/sigitriawan11/sec-every-day/pkg/finding"
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
 	"github.com/sigitriawan11/sec-every-day/pkg/report"
+	"github.com/sigitriawan11/sec-every-day/pkg/scanner/dnsprobe"
 	execscan "github.com/sigitriawan11/sec-every-day/pkg/scanner/exec"
 	"github.com/sigitriawan11/sec-every-day/pkg/scanner/httpprobe"
 	"github.com/sigitriawan11/sec-every-day/pkg/scanner/tlsprobe"
@@ -228,6 +229,7 @@ const builtinPrefix = "builtin:"
 var builtins = map[string]func() plugin.Scanner{
 	"tls":  func() plugin.Scanner { return tlsprobe.New() },
 	"http": func() plugin.Scanner { return httpprobe.NewHeaders() },
+	"dns":  func() plugin.Scanner { return dnsprobe.New() },
 	// Asking for /.env is endpoint discovery rather than reading what an
 	// endpoint volunteers, so this one is tier 1 and a registry left at the
 	// default passive ceiling will not run it. That is deliberate: probing

@@ -193,6 +193,7 @@ scanners:
 | `builtin:tls` | passive | Certificate expiry with the actual dates, hostname mismatches, untrusted and self-signed chains, missing intermediates, obsolete protocols, weak signatures |
 | `builtin:http` | passive | Security headers, cookie flags per cookie, CORS wildcard with credentials, version banners |
 | `builtin:http-paths` | **active** | Asks for `/.env`, `/.git/HEAD`, `/backup.sql` and similar |
+| `builtin:dns` | passive | SPF, DMARC, dangling CNAMEs, and DKIM selectors you name |
 
 `builtin:http-paths` is tier 1, so the default passive ceiling will not run
 it. Probing should be switched on deliberately, not inherited:
@@ -205,6 +206,19 @@ It establishes what the endpoint does with a path that cannot exist before
 trusting any status code, and every candidate has a content check — plenty of
 applications answer 200 with their own error page, and a check that trusts the
 status reports every path as exposed.
+
+`builtin:dns` will not guess DKIM selectors, because a selector cannot be
+discovered from the domain and guessing the common ones reports "no DKIM" for
+every domain using one you did not guess. Name them and they get checked:
+
+```yaml
+targets:
+  - id: site:example
+    kind: site
+    ref: example.com
+    labels:
+      dkim_selectors: "default,google"
+```
 
 The project's rule is to orchestrate scanners rather than write them, because
 scanner authors maintain vulnerability data a small project cannot. These sit
