@@ -1204,40 +1204,18 @@ server:
 	}
 }
 
-func TestServeStartsAndStopsCleanly(t *testing.T) {
-	p := newProject(t)
-	p.config(t, `
-server:
-  listen: 127.0.0.1:0
-`)
-
-	// Serve blocks, so it runs in the background and is interrupted the way a
-	// real operator would interrupt it.
-	done := make(chan int, 1)
-	var out, errb bytes.Buffer
-	go func() {
-		done <- run([]string{"serve", "-config", p.cfgPath(), "-no-http"}, &out, &errb)
-	}()
-
-	// No schedule is configured, so the loop should report that and idle.
-	time.Sleep(300 * time.Millisecond)
-	proc, err := os.FindProcess(os.Getpid())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := proc.Signal(os.Interrupt); err != nil {
-		t.Skipf("cannot signal this process: %v", err)
-	}
-
-	select {
-	case code := <-done:
-		if code != 0 {
-			t.Fatalf("exit = %d\n%s%s", code, out.String(), errb.String())
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("serve did not stop on interrupt")
-	}
-}
+// There is deliberately no test here that starts serve and interrupts it.
+//
+// The obvious way to write one is to signal the test process itself, and that
+// is a test which can kill its own runner: if the serve goroutine has not
+// installed its handler yet — likely on a loaded CI machine with the race
+// detector — the default handler terminates the test binary and the failure
+// looks like something else entirely. It passed locally and failed in CI,
+// which is the worst way to learn this.
+//
+// What it was meant to check is covered where it can be checked honestly:
+// server.TestServeStopsWithTheContext and the schedule package's
+// cancellation tests.
 
 func TestServeRejectsAnImpossibleSchedule(t *testing.T) {
 	p := newProject(t)

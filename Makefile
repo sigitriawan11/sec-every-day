@@ -30,7 +30,11 @@ fmt:
 check: vet test
 
 # Scan this repository the way CI does.
-# Requires gitleaks, osv-scanner, and govulncheck.
+#
+# Requires gitleaks, govulncheck, and osv-scanner v2 — note the /v2 in the
+# module path. Installing the v1 path gives a binary whose "scan source"
+# reads "source" as a directory name and fails confusingly.
+#   go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest
 .PHONY: selfscan
 selfscan:
 	gitleaks detect --source . --config .gitleaks.toml --redact --verbose --exit-code 1

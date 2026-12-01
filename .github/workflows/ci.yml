@@ -93,7 +93,7 @@ jobs:
       - name: osv-scanner
         run: |
           set -euo pipefail
-          go install github.com/google/osv-scanner/cmd/osv-scanner@latest
+          go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest
           "$(go env GOPATH)/bin/osv-scanner" scan source --recursive .
 
       # govulncheck as well as osv-scanner, because it covers the standard
