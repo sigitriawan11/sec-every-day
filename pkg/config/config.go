@@ -52,6 +52,28 @@ type Notifier struct {
 	Type    string     `yaml:"type"`
 	Token   secret.Ref `yaml:"token"`
 	Enabled *bool      `yaml:"enabled"`
+
+	// ChatID and ThreadID address the default destination. ThreadID targets a
+	// topic inside a forum group.
+	ChatID   string `yaml:"chat_id"`
+	ThreadID string `yaml:"thread_id"`
+	// Routes send events at or above a severity somewhere else.
+	Routes []Route `yaml:"routes"`
+
+	// APIBase points at a self-hosted Bot API server instead of the public
+	// one. Telegram supports running your own, which some operators prefer
+	// for data-residency reasons; it is also what the test suite uses.
+	APIBase string `yaml:"api_base"`
+}
+
+// Route directs events at or above a severity to a particular destination.
+//
+// It is declared here rather than imported from a notifier package so that
+// configuration does not depend on any one delivery implementation.
+type Route struct {
+	MinSeverity finding.Severity `yaml:"min_severity"`
+	ChatID      string           `yaml:"chat_id"`
+	ThreadID    string           `yaml:"thread_id"`
 }
 
 // Active reports whether the notifier should be used. Omitting the field means
@@ -164,6 +186,16 @@ func (c *Config) Validate() error {
 		seenNotifier[n.ID] = true
 		if strings.TrimSpace(n.Type) == "" {
 			return fmt.Errorf("config: notifiers[%d] (%s): type is required", i, n.ID)
+		}
+		for j, r := range n.Routes {
+			if r.MinSeverity != "" && !r.MinSeverity.Valid() {
+				return fmt.Errorf("config: notifiers[%d] (%s): routes[%d]: unknown severity %q",
+					i, n.ID, j, r.MinSeverity)
+			}
+			if r.ChatID == "" {
+				return fmt.Errorf("config: notifiers[%d] (%s): routes[%d]: chat_id is required",
+					i, n.ID, j)
+			}
 		}
 	}
 

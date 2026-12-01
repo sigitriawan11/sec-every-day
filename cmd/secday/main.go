@@ -28,6 +28,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "scan":
 		return cmdScan(args[1:], stdout, stderr)
+	case "notify-test":
+		return cmdNotifyTest(args[1:], stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintf(stdout, "secday %s\n", version)
 		return 0
@@ -48,9 +50,10 @@ USAGE
   secday <command> [flags]
 
 COMMANDS
-  scan      Scan the configured targets and apply the gate policy
-  version   Print the version
-  help      Print this message
+  scan         Scan the configured targets and apply the gate policy
+  notify-test  Send a synthetic message to every configured notifier
+  version      Print the version
+  help         Print this message
 
 EXIT CODES
   0   no new findings above the threshold

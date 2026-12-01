@@ -18,6 +18,7 @@ import (
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
 	"github.com/sigitriawan11/sec-every-day/pkg/report"
 	execscan "github.com/sigitriawan11/sec-every-day/pkg/scanner/exec"
+	"github.com/sigitriawan11/sec-every-day/pkg/secret"
 )
 
 const (
@@ -36,6 +37,7 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 		updateBase  = fs.Bool("update-baseline", false, "write the scan result as the new baseline")
 		noBaseline  = fs.Bool("no-baseline", false, "ignore the baseline and treat every finding as new")
 		verbose     = fs.Bool("verbose", false, "show evidence, remediation, and fingerprints")
+		noNotify    = fs.Bool("no-notify", false, "do not send configured notifications")
 		noColour    = fs.Bool("no-color", false, "disable ANSI colour")
 		concurrency = fs.Int("concurrency", 0, "simultaneous scans (0 picks a conservative default)")
 	)
@@ -67,6 +69,18 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "secday: %v\n", err)
 		return exitUsage
+	}
+
+	// Notifiers are built before the scan so that a missing credential stops
+	// the run immediately, rather than after several minutes of work that
+	// nobody will be told about.
+	var notifiers []plugin.Notifier
+	if !*noNotify {
+		notifiers, err = buildNotifiers(cfg, &secret.Resolver{})
+		if err != nil {
+			fmt.Fprintf(stderr, "secday: %v\n", err)
+			return exitUsage
+		}
 	}
 
 	// Ctrl-C cancels the run rather than killing it, so partially completed
@@ -119,6 +133,8 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "secday: -format: want text or json, got %q\n", *format)
 		return exitUsage
 	}
+
+	notifyGate(ctx, notifiers, gate, now, stderr)
 
 	if *updateBase {
 		// A baseline is only written from a run that completed. Recording the

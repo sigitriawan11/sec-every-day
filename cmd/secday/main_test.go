@@ -3,9 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -323,4 +328,187 @@ func read(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// --- notifications --------------------------------------------------------
+
+type telegramStub struct {
+	mu   sync.Mutex
+	sent []map[string]any
+	srv  *httptest.Server
+}
+
+func newTelegramStub(t *testing.T) *telegramStub {
+	t.Helper()
+	s := &telegramStub{}
+	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var msg map[string]any
+		_ = json.Unmarshal(body, &msg)
+		s.mu.Lock()
+		s.sent = append(s.sent, msg)
+		s.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true}`)
+	}))
+	t.Cleanup(s.srv.Close)
+	return s
+}
+
+func (s *telegramStub) messages() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]map[string]any(nil), s.sent...)
+}
+
+func (p *project) withTelegram(t *testing.T, stub *telegramStub) {
+	t.Helper()
+	p.config(t, `
+notifiers:
+  - id: telegram
+    type: telegram
+    token: env:SECDAY_TEST_TOKEN
+    chat_id: "-100777"
+    api_base: `+stub.srv.URL+`
+`)
+}
+
+func TestScanSendsFindingsToTelegram(t *testing.T) {
+	t.Setenv("SECDAY_TEST_TOKEN", "TEST-TOKEN-VALUE-123456")
+	p := newProject(t)
+	stub := newTelegramStub(t)
+	p.withTelegram(t, stub)
+
+	if code, out, _ := p.run(); code != 1 {
+		t.Fatalf("exit = %d\n%s", code, out)
+	}
+
+	msgs := stub.messages()
+	if len(msgs) != 1 {
+		t.Fatalf("sent %d messages, want 1", len(msgs))
+	}
+	text, _ := msgs[0]["text"].(string)
+	if !strings.Contains(text, "AWS key committed") {
+		t.Fatalf("message does not name the finding:\n%s", text)
+	}
+	if chat, _ := msgs[0]["chat_id"].(string); chat != "-100777" {
+		t.Fatalf("chat = %q", chat)
+	}
+}
+
+// The credential must not reach a chat message any more than it reaches the
+// terminal or the database.
+func TestNotificationNeverCarriesASecret(t *testing.T) {
+	t.Setenv("SECDAY_TEST_TOKEN", "TEST-TOKEN-VALUE-123456")
+	p := newProject(t)
+	stub := newTelegramStub(t)
+	p.withTelegram(t, stub)
+	p.run()
+
+	for _, m := range stub.messages() {
+		text, _ := m["text"].(string)
+		for _, secret := range []string{"EXAMPLEKEYVALUE0001", "EXAMPLEKEYVALUE0002", "TEST-TOKEN-VALUE-123456"} {
+			if strings.Contains(text, secret) {
+				t.Fatalf("a notification carried a secret:\n%s", text)
+			}
+		}
+	}
+}
+
+// A failed scan is its own message. Folding it into a findings summary is how
+// "we could not look" gets read as "we found nothing".
+func TestFailedScanIsItsOwnNotification(t *testing.T) {
+	t.Setenv("SECDAY_TEST_TOKEN", "TEST-TOKEN-VALUE-123456")
+	p := newProject(t)
+	stub := newTelegramStub(t)
+	p.withTelegram(t, stub)
+	p.scanner(t, "secrets.yaml", "sh", `["-c", "echo broken >&2; exit 3"]`)
+
+	if code, _, _ := p.run(); code != 2 {
+		t.Fatalf("exit = %d, want 2", code)
+	}
+
+	msgs := stub.messages()
+	if len(msgs) != 1 {
+		t.Fatalf("sent %d messages, want 1", len(msgs))
+	}
+	text, _ := msgs[0]["text"].(string)
+	if !strings.Contains(text, "did not complete") || !strings.Contains(text, "unknown") {
+		t.Fatalf("the message does not say the result is unknown:\n%s", text)
+	}
+}
+
+func TestNoNotifySuppressesDelivery(t *testing.T) {
+	t.Setenv("SECDAY_TEST_TOKEN", "TEST-TOKEN-VALUE-123456")
+	p := newProject(t)
+	stub := newTelegramStub(t)
+	p.withTelegram(t, stub)
+
+	p.run("-no-notify")
+	if n := len(stub.messages()); n != 0 {
+		t.Fatalf("sent %d messages despite -no-notify", n)
+	}
+}
+
+// A missing credential stops the run before any work, rather than after
+// several minutes that nobody will be told about.
+func TestMissingCredentialFailsBeforeScanning(t *testing.T) {
+	p := newProject(t)
+	stub := newTelegramStub(t)
+	p.withTelegram(t, stub)
+
+	code, out, errOut := p.run()
+	if code != exitUsage {
+		t.Fatalf("exit = %d, want a usage error\n%s", code, out)
+	}
+	if !strings.Contains(errOut, "SECDAY_TEST_TOKEN") {
+		t.Fatalf("the error does not name the missing variable: %q", errOut)
+	}
+	if strings.Contains(out, "BLOCKING") {
+		t.Fatal("the scan ran before the credential was checked")
+	}
+}
+
+func TestNotifyTestSendsASyntheticMessage(t *testing.T) {
+	t.Setenv("SECDAY_TEST_TOKEN", "TEST-TOKEN-VALUE-123456")
+	p := newProject(t)
+	stub := newTelegramStub(t)
+	p.withTelegram(t, stub)
+
+	var out, errb bytes.Buffer
+	if code := run([]string{"notify-test", p.cfgPath()}, &out, &errb); code != 0 {
+		t.Fatalf("exit = %d: %s", code, errb.String())
+	}
+
+	msgs := stub.messages()
+	if len(msgs) != 1 {
+		t.Fatalf("sent %d messages", len(msgs))
+	}
+	text, _ := msgs[0]["text"].(string)
+	if !strings.Contains(text, "reach you") {
+		t.Fatalf("unexpected self-test body:\n%s", text)
+	}
+	if !strings.Contains(out.String(), "sent via telegram") {
+		t.Fatalf("no confirmation printed: %q", out.String())
+	}
+}
+
+// store: references need the server, and the CLI must say so rather than
+// silently sending nothing.
+func TestStoreReferenceIsRefusedByTheCLI(t *testing.T) {
+	p := newProject(t)
+	p.config(t, `
+notifiers:
+  - id: telegram
+    type: telegram
+    token: store:telegram.bot_token
+    chat_id: "-100777"
+`)
+	code, _, errOut := p.run()
+	if code != exitUsage {
+		t.Fatalf("exit = %d, want a usage error", code)
+	}
+	if !strings.Contains(errOut, "env:NAME") {
+		t.Fatalf("the error does not offer the alternative: %q", errOut)
+	}
 }

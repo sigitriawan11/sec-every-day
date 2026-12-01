@@ -79,7 +79,7 @@ Stated plainly so nobody is disappointed later:
 
 | Milestone | Scope | Status |
 |---|---|---|
-| v0.1 | Secret and dependency scanning, finding lifecycle, CI gate with baseline diff, Telegram | in progress — model, contracts, gate, exec adapter, and CLI landed; Telegram and enrichment feeds remain |
+| v0.1 | Secret and dependency scanning, finding lifecycle, CI gate with baseline diff, Telegram | in progress — model, contracts, gate, exec adapter, CLI, and Telegram landed; KEV/EPSS enrichment and the dead man's switch remain |
 | v0.2 | Server, inventory, TLS, DNS, ports, headers | not started |
 | v0.3 | Containers, IaC, agentless host audit, backups | not started |
 | v0.4 | On-demand pentest | not started |
@@ -170,6 +170,34 @@ notifiers:
 This tool reports committed credentials as findings. If it invited you to
 paste a token into a file that goes into git, its own scanner would flag that
 file — correctly.
+
+### Telegram
+
+```yaml
+notifiers:
+  - id: telegram
+    type: telegram
+    token: env:TELEGRAM_BOT_TOKEN
+    chat_id: "-1001234567890"
+    routes:
+      - min_severity: critical
+        chat_id: "-1009876543210"   # on-call group
+        thread_id: "7"              # a topic inside a forum group
+```
+
+```sh
+export TELEGRAM_BOT_TOKEN=...     # never in the config file
+secday notify-test                # prove the path works before relying on it
+secday scan                       # sends what it finds
+secday scan --no-notify           # stay quiet
+```
+
+Acknowledge and Snooze buttons are callbacks: Telegram has to reach back into
+something still running, so they arrive with `secday serve` in v0.2. From the
+CLI, notifications are one-way.
+
+A failed scan is sent as its own message, never folded into a findings
+summary — "we could not look" must not be read as "we found nothing".
 
 ### Waivers
 
