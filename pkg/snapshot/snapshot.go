@@ -97,6 +97,13 @@ func (s Store) Save(path string) error {
 
 func key(targetID, kind string) string { return targetID + sep + kind }
 
+// SplitKey takes a map key apart. Persistence layers need the target and kind
+// separately; nothing else should care how the two are joined.
+func SplitKey(k string) (targetID, kind string, ok bool) {
+	targetID, kind, ok = strings.Cut(k, sep)
+	return targetID, kind, ok
+}
+
 // Get returns the stored snapshot, if there is one.
 func (s Store) Get(targetID, kind string) (Snapshot, bool) {
 	snap, ok := s.Snapshots[key(targetID, kind)]

@@ -14,6 +14,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sigitriawan11/sec-every-day/pkg/state"
+	"github.com/sigitriawan11/sec-every-day/pkg/store"
 )
 
 // End-to-end tests drive the real command against a project built in a temp
@@ -660,24 +663,34 @@ func seedState(t *testing.T, p *project, targetID string, ago time.Duration) {
 }`)
 }
 
+// storedState reads what the run persisted. State lives in the store now; the
+// JSON file is only an import source.
+func storedState(t *testing.T, p *project) state.State {
+	t.Helper()
+	db, err := store.Open(filepath.Join(p.dir, ".secday", "secday.db"))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	defer db.Close()
+
+	st, err := db.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 func TestScanRecordsStateForEachTarget(t *testing.T) {
 	p := newProject(t)
 	p.run()
 
-	raw, err := os.ReadFile(filepath.Join(p.dir, ".secday", "state.json"))
-	if err != nil {
-		t.Fatalf("no state was written: %v", err)
+	st := storedState(t, p)
+	tgt, ok := st.Targets["repo:demo"]
+	if !ok {
+		t.Fatalf("no target recorded: %+v", st.Targets)
 	}
-	var st struct {
-		Targets map[string]struct {
-			LastSuccess string `json:"last_success"`
-		} `json:"targets"`
-	}
-	if err := json.Unmarshal(raw, &st); err != nil {
-		t.Fatal(err)
-	}
-	if st.Targets["repo:demo"].LastSuccess == "" {
-		t.Fatalf("no successful scan recorded: %s", raw)
+	if tgt.LastSuccess == nil {
+		t.Fatal("no successful scan recorded")
 	}
 }
 
@@ -688,20 +701,12 @@ func TestFailedScanIsNotRecordedAsSuccess(t *testing.T) {
 	p.scanner(t, "secrets.yaml", "sh", `["-c", "exit 3"]`)
 	p.run()
 
-	raw, _ := os.ReadFile(filepath.Join(p.dir, ".secday", "state.json"))
-	var st struct {
-		Targets map[string]struct {
-			LastSuccess string `json:"last_success"`
-			LastError   string `json:"last_error"`
-		} `json:"targets"`
+	tgt := storedState(t, p).Targets["repo:demo"]
+	if tgt.LastSuccess != nil {
+		t.Fatal("a failed scan was recorded as a success")
 	}
-	json.Unmarshal(raw, &st)
-
-	if st.Targets["repo:demo"].LastSuccess != "" {
-		t.Fatalf("a failed scan was recorded as a success: %s", raw)
-	}
-	if st.Targets["repo:demo"].LastError == "" {
-		t.Fatalf("the failure reason was discarded: %s", raw)
+	if tgt.LastError == "" {
+		t.Fatal("the failure reason was discarded")
 	}
 }
 
@@ -808,9 +813,9 @@ func TestRemovedTargetIsForgotten(t *testing.T) {
 	seedState(t, p, "repo:gone", 72*time.Hour)
 	p.run()
 
-	raw, _ := os.ReadFile(filepath.Join(p.dir, ".secday", "state.json"))
-	if strings.Contains(string(raw), "repo:gone") {
-		t.Fatalf("a target no longer configured was kept in state: %s", raw)
+	// The JSON file is left where it is by design; the store is the truth.
+	if _, kept := storedState(t, p).Targets["repo:gone"]; kept {
+		t.Fatal("a target no longer configured was kept in the store")
 	}
 }
 
@@ -1024,8 +1029,8 @@ func TestFirstObservationIsSilentThenAChangeIsReported(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("the first observation produced findings: exit %d\n%s", code, out)
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(cfg), ".secday", "snapshots.json")); err != nil {
-		t.Fatalf("nothing was recorded, so nothing will ever be comparable: %v", err)
+	if !snapshotRecorded(t, filepath.Dir(cfg), "host:local", "ports") {
+		t.Fatal("nothing was recorded, so nothing will ever be comparable")
 	}
 
 	// Close it. Now something moved.
@@ -1082,8 +1087,24 @@ func TestPortObserverNeedsTheTierRaised(t *testing.T) {
 		t.Fatalf("exit = %d at the passive ceiling\n%s", code, out)
 	}
 	// Nothing ran, so nothing was recorded.
-	raw, err := os.ReadFile(filepath.Join(filepath.Dir(cfg), ".secday", "snapshots.json"))
-	if err == nil && strings.Contains(string(raw), "ports") {
-		t.Fatalf("an active observer ran at the passive ceiling: %s", raw)
+	if snapshotRecorded(t, filepath.Dir(cfg), "host:local", "ports") {
+		t.Fatal("an active observer ran at the passive ceiling")
 	}
+}
+
+// snapshotRecorded reports whether an observation reached the store.
+func snapshotRecorded(t *testing.T, dir, targetID, kind string) bool {
+	t.Helper()
+	db, err := store.Open(filepath.Join(dir, ".secday", "secday.db"))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	defer db.Close()
+
+	snaps, err := db.Snapshots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ok := snaps.Get(targetID, kind)
+	return ok
 }

@@ -42,3 +42,7 @@ vendor/
 
 # local agent settings
 .claude/settings.local.json
+
+# the store: findings history, snapshots, and the audit trail
+.secday/secday.db
+.secday/secday.db-*

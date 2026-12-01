@@ -93,7 +93,11 @@ dropped.
 
 ## Trying it
 
-Requires Go 1.24 or later, and whichever scanner you point it at.
+Requires Go 1.26 or later, and whichever scanner you point it at.
+
+The Go requirement comes from `modernc.org/sqlite`, the pure-Go SQLite driver
+(ADR-0004). It is the only hard floor; nothing in this project's own code
+needs it.
 
 ```sh
 git clone https://github.com/sigitriawan11/sec-every-day
@@ -126,7 +130,17 @@ gate:
 
 baseline: .secday/baseline.json
 waivers: .secday/waivers.yaml
+store: .secday/secday.db
 ```
+
+Findings and their history, scan outcomes, snapshots, target state and the
+audit trail live in that one SQLite file, which the CLI and the server both
+open directly — one format, one truth. The baseline is the deliberate
+exception: it stays a JSON file because its whole purpose is to be read by a
+person in a pull request, and in a database it cannot be.
+
+An installation upgrading from the earlier `state.json` and `snapshots.json`
+has them imported on first run. The files are left where they are.
 
 ```sh
 secday scan                     # report and exit non-zero on new findings

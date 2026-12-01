@@ -124,10 +124,13 @@ type Config struct {
 	Gate     Gate   `yaml:"gate"`
 	Baseline string `yaml:"baseline"`
 
-	// State remembers when each target last reported. See pkg/state.
-	State string `yaml:"state"`
-	// Snapshots remember what observers last saw, so a change can be noticed.
-	// See pkg/snapshot.
+	// Store holds findings, history, target state, snapshots and the audit
+	// trail. The CLI and the server open the same file. See ADR-0004.
+	Store string `yaml:"store"`
+	// State and Snapshots are the JSON files earlier versions used. They are
+	// now only an import source: a store with no rows picks them up on first
+	// open, and the files are left where they are afterwards.
+	State     string `yaml:"state"`
 	Snapshots string `yaml:"snapshots"`
 	// StaleAfter is how long a target may go without a successful scan before
 	// it is reported. Zero disables the check.
@@ -278,6 +281,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Snapshots == "" {
 		c.Snapshots = ".secday/snapshots.json"
+	}
+	if c.Store == "" {
+		c.Store = ".secday/secday.db"
 	}
 	return nil
 }

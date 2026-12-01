@@ -25,8 +25,8 @@ import (
 	"github.com/sigitriawan11/sec-every-day/pkg/scanner/portprobe"
 	"github.com/sigitriawan11/sec-every-day/pkg/scanner/tlsprobe"
 	"github.com/sigitriawan11/sec-every-day/pkg/secret"
-	"github.com/sigitriawan11/sec-every-day/pkg/snapshot"
 	"github.com/sigitriawan11/sec-every-day/pkg/state"
+	"github.com/sigitriawan11/sec-every-day/pkg/store"
 )
 
 const (
@@ -116,16 +116,33 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 
 	now := time.Now().UTC()
 
+	db, err := store.Open(cfg.Resolve(cfg.Store))
+	if err != nil {
+		fmt.Fprintf(stderr, "secday: %v\n", err)
+		return exitInternal
+	}
+	defer db.Close()
+
+	// An installation upgrading from the JSON files picks them up once. The
+	// files are left alone; a store that already has rows ignores them.
+	if imported, err := db.ImportLegacy(cfg.Resolve(cfg.State), cfg.Resolve(cfg.Snapshots)); err != nil {
+		fmt.Fprintf(stderr, "secday: %v\n", err)
+		return exitInternal
+	} else if imported.Any() {
+		fmt.Fprintf(stderr, "secday: imported %d target(s) and %d snapshot(s) into %s\n",
+			imported.Targets, imported.Snapshots, cfg.Resolve(cfg.Store))
+	}
+
 	// Staleness is judged against the state as it stood before this run.
 	// Checking afterwards would clear every target it was meant to catch.
-	st, err := state.Load(cfg.Resolve(cfg.State))
+	st, err := db.State()
 	if err != nil {
 		fmt.Fprintf(stderr, "secday: %v\n", err)
 		return exitInternal
 	}
 	stale := st.Stale(cfg.StaleAfter, now)
 
-	snaps, err := snapshot.Load(cfg.Resolve(cfg.Snapshots))
+	snaps, err := db.Snapshots()
 	if err != nil {
 		fmt.Fprintf(stderr, "secday: %v\n", err)
 		return exitInternal
@@ -183,13 +200,23 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 	}
 	st.Record(result.Outcomes, now)
 	st.Forget(targetIDs)
-	if err := st.Save(cfg.Resolve(cfg.State)); err != nil {
-		fmt.Fprintf(stderr, "secday: %v\n", err)
-	}
-
 	snaps.Forget(targetIDs)
-	if err := snaps.Save(cfg.Resolve(cfg.Snapshots)); err != nil {
-		fmt.Fprintf(stderr, "secday: %v\n", err)
+
+	// Written even when the gate fails: the point is remembering that the
+	// attempt happened, not whether the code was clean. A failure to persist
+	// is reported but does not change the verdict, which is about the code.
+	for _, write := range []struct {
+		what string
+		run  func() error
+	}{
+		{"target state", func() error { return db.PutState(st) }},
+		{"snapshots", func() error { return db.PutSnapshots(snaps) }},
+		{"findings", func() error { return db.UpsertFindings(result.Findings) }},
+		{"scan outcomes", func() error { return db.RecordOutcomes(result.Outcomes, now) }},
+	} {
+		if err := write.run(); err != nil {
+			fmt.Fprintf(stderr, "secday: saving %s: %v\n", write.what, err)
+		}
 	}
 
 	if *updateBase {
