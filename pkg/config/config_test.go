@@ -3,10 +3,12 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sigitriawan11/sec-every-day/pkg/finding"
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
+	"github.com/sigitriawan11/sec-every-day/pkg/secret"
 )
 
 func writeConfig(t *testing.T, body string) string {
@@ -107,6 +109,72 @@ func TestValidation(t *testing.T) {
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load(writeConfig(t, body)); err == nil {
+				t.Fatalf("%s was accepted", name)
+			}
+		})
+	}
+}
+
+// The rule from ADR-0003, enforced by the real loader rather than by
+// documentation: a credential is referred to, never written here.
+func TestLiteralCredentialInTheProjectFileIsRefused(t *testing.T) {
+	_, err := Load(writeConfig(t, minimal+`
+notifiers:
+  - id: telegram
+    type: telegram
+    token: 1234567890:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw
+`))
+	if err == nil {
+		t.Fatal("a literal bot token was accepted into the project file")
+	}
+	if !strings.Contains(err.Error(), "env:NAME") {
+		t.Fatalf("the error does not say what to use instead: %v", err)
+	}
+	// Repeating it would complete the leak: config errors reach CI logs.
+	if strings.Contains(err.Error(), "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw") {
+		t.Fatalf("the error echoed the credential: %v", err)
+	}
+}
+
+func TestCredentialReferencesLoad(t *testing.T) {
+	c, err := Load(writeConfig(t, minimal+`
+notifiers:
+  - id: telegram
+    type: telegram
+    token: env:TELEGRAM_BOT_TOKEN
+  - id: ops-webhook
+    type: webhook
+    token: file:/run/secrets/webhook
+    enabled: false
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Notifiers) != 2 {
+		t.Fatalf("got %d notifiers", len(c.Notifiers))
+	}
+	if c.Notifiers[0].Token.Scheme != secret.SchemeEnv || c.Notifiers[0].Token.Key != "TELEGRAM_BOT_TOKEN" {
+		t.Fatalf("parsed %+v", c.Notifiers[0].Token)
+	}
+	// Omitting enabled means enabled: a sink that stays silent by default is
+	// the kind of surprise this system cannot afford.
+	if !c.Notifiers[0].Active() {
+		t.Fatal("a notifier without an explicit enabled flag defaulted to off")
+	}
+	if c.Notifiers[1].Active() {
+		t.Fatal("an explicit false was ignored")
+	}
+}
+
+func TestNotifierValidation(t *testing.T) {
+	cases := map[string]string{
+		"no id":        "\nnotifiers:\n  - type: telegram\n",
+		"no type":      "\nnotifiers:\n  - id: telegram\n",
+		"duplicate id": "\nnotifiers:\n  - {id: tg, type: telegram}\n  - {id: tg, type: webhook}\n",
+	}
+	for name, extra := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Load(writeConfig(t, minimal+extra)); err == nil {
 				t.Fatalf("%s was accepted", name)
 			}
 		})

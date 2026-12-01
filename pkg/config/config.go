@@ -11,6 +11,7 @@ import (
 	"github.com/sigitriawan11/sec-every-day/pkg/baseline"
 	"github.com/sigitriawan11/sec-every-day/pkg/finding"
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
+	"github.com/sigitriawan11/sec-every-day/pkg/secret"
 	"gopkg.in/yaml.v3"
 )
 
@@ -40,12 +41,32 @@ type Gate struct {
 	RequireScansSucceeded *bool `yaml:"require_scans_succeeded"`
 }
 
+// Notifier describes one delivery sink.
+//
+// Token is a secret.Ref, so a literal credential in this file fails to load
+// rather than being accepted and later committed. See ADR-0003: this tool
+// reports committed credentials as findings, and cannot coherently recommend
+// what it reports.
+type Notifier struct {
+	ID      string     `yaml:"id"`
+	Type    string     `yaml:"type"`
+	Token   secret.Ref `yaml:"token"`
+	Enabled *bool      `yaml:"enabled"`
+}
+
+// Active reports whether the notifier should be used. Omitting the field means
+// enabled: configuring a sink and having it stay silent by default is the kind
+// of surprise this system cannot afford.
+func (n Notifier) Active() bool { return n.Enabled == nil || *n.Enabled }
+
 // Config is the whole project file.
 type Config struct {
 	Version int `yaml:"version"`
 
 	Targets  []Target `yaml:"targets"`
 	Scanners []string `yaml:"scanners"` // paths to scanner configs
+
+	Notifiers []Notifier `yaml:"notifiers"`
 
 	Gate     Gate   `yaml:"gate"`
 	Baseline string `yaml:"baseline"`
@@ -129,6 +150,20 @@ func (c *Config) Validate() error {
 		}
 		if strings.TrimSpace(t.Ref) == "" {
 			return fmt.Errorf("config: targets[%d] (%s): ref is required", i, t.ID)
+		}
+	}
+
+	seenNotifier := map[string]bool{}
+	for i, n := range c.Notifiers {
+		if strings.TrimSpace(n.ID) == "" {
+			return fmt.Errorf("config: notifiers[%d]: id is required", i)
+		}
+		if seenNotifier[n.ID] {
+			return fmt.Errorf("config: duplicate notifier id %q", n.ID)
+		}
+		seenNotifier[n.ID] = true
+		if strings.TrimSpace(n.Type) == "" {
+			return fmt.Errorf("config: notifiers[%d] (%s): type is required", i, n.ID)
 		}
 	}
 

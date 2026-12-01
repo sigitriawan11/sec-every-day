@@ -153,6 +153,24 @@ SARIF, or any JSON located by dotted paths. The examples in
 [configs/scanners](configs/scanners) cover gitleaks, trivy, semgrep, and
 checkov, and are loaded and validated by a test so a broken one cannot ship.
 
+### Credentials
+
+A config file refers to a credential and never contains one. The loader
+refuses a literal:
+
+```yaml
+notifiers:
+  - id: telegram
+    type: telegram
+    token: env:TELEGRAM_BOT_TOKEN       # the native form in CI and systemd
+    # token: file:/run/secrets/tg_token # Docker and Kubernetes secrets
+    # token: store:telegram.bot_token   # the server's encrypted store (v0.2)
+```
+
+This tool reports committed credentials as findings. If it invited you to
+paste a token into a file that goes into git, its own scanner would flag that
+file — correctly.
+
 ### Waivers
 
 An exception needs a reason and an expiry, and a file missing either fails to
