@@ -79,7 +79,7 @@ Stated plainly so nobody is disappointed later:
 
 | Milestone | Scope | Status |
 |---|---|---|
-| v0.1 | Secret and dependency scanning, finding lifecycle, CI gate with baseline diff, Telegram | not started |
+| v0.1 | Secret and dependency scanning, finding lifecycle, CI gate with baseline diff, Telegram | in progress — finding model, plugin contracts, and gate logic landed; no scanners or CLI yet |
 | v0.2 | Server, inventory, TLS, DNS, ports, headers | not started |
 | v0.3 | Containers, IaC, agentless host audit, backups | not started |
 | v0.4 | On-demand pentest | not started |
