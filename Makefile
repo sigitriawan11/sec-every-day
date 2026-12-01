@@ -29,8 +29,10 @@ fmt:
 .PHONY: check
 check: vet test
 
-# Scan this repository the way CI does. Requires gitleaks and osv-scanner.
+# Scan this repository the way CI does.
+# Requires gitleaks, osv-scanner, and govulncheck.
 .PHONY: selfscan
 selfscan:
 	gitleaks detect --source . --config .gitleaks.toml --redact --verbose --exit-code 1
 	osv-scanner scan source --recursive .
+	govulncheck ./...

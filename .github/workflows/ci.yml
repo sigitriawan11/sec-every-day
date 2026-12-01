@@ -95,3 +95,16 @@ jobs:
           set -euo pipefail
           go install github.com/google/osv-scanner/cmd/osv-scanner@latest
           "$(go env GOPATH)/bin/osv-scanner" scan source --recursive .
+
+      # govulncheck as well as osv-scanner, because it covers the standard
+      # library and osv-scanner does not. Go's own security releases patch
+      # the standard library, and a project that learns about those from a
+      # news summary rather than from its own pipeline is not dogfooding.
+      #
+      # It also does reachability analysis, so it reports what this code can
+      # actually get to rather than everything present in the module graph.
+      - name: govulncheck
+        run: |
+          set -euo pipefail
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          "$(go env GOPATH)/bin/govulncheck" ./...
