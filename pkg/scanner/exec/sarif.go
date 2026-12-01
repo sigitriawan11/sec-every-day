@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/sigitriawan11/sec-every-day/pkg/finding"
 )
@@ -100,11 +101,24 @@ func parseSARIF(out []byte, cfg Config) ([]result, error) {
 		}
 
 		for _, sr := range run.Results {
+			title, extra := sr.Message.Text, ""
+			if cfg.TitleFrom == "rule" && titles[sr.RuleID] != "" {
+				// The rule names the vulnerability; the message explains the
+				// finding. Keep both — the one that is not the title goes
+				// into the evidence rather than being discarded.
+				title, extra = titles[sr.RuleID], sr.Message.Text
+			}
+
 			res := result{
 				RuleID:   sr.RuleID,
-				Title:    firstNonEmpty(sr.Message.Text, titles[sr.RuleID], sr.RuleID),
+				Title:    firstNonEmpty(title, titles[sr.RuleID], sr.RuleID),
 				Severity: sarifSeverity(sr.Level, cfg),
-				Fix:      fixes[sr.RuleID],
+			}
+			if cfg.HelpAs == "fix" {
+				res.Fix = fixes[sr.RuleID]
+			} else if h := fixes[sr.RuleID]; h != "" {
+				// Help text that is a description, not a remediation.
+				extra = strings.TrimSpace(extra + " " + h)
 			}
 			if len(sr.Locations) > 0 {
 				loc := sr.Locations[0]
@@ -125,6 +139,9 @@ func parseSARIF(out []byte, cfg Config) ([]result, error) {
 					res.Resource = name
 					res.Symbol = name
 				}
+			}
+			if extra != "" {
+				res.Match = strings.TrimSpace(res.Match + " " + extra)
 			}
 			results = append(results, res)
 		}

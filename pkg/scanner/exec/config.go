@@ -80,8 +80,33 @@ type Config struct {
 	ID      string   `yaml:"id"`
 	Command string   `yaml:"command"`
 	Args    []string `yaml:"args"`
+	// Dir is the working directory, templated like the arguments.
+	//
+	// Not every tool takes its target as a flag. Go's own tooling works from
+	// the directory it is run in, and without this a scan of a configured
+	// repository would quietly analyse whatever happened to be the current
+	// directory instead.
+	Dir string `yaml:"dir"`
 
-	Format  Format        `yaml:"format"`
+	Format Format `yaml:"format"`
+
+	// TitleFrom picks which SARIF field becomes the title: "message" (the
+	// default) or "rule".
+	//
+	// Tools disagree about what belongs where. Semgrep's result message is
+	// the finding; govulncheck's is an explanation of reachability, and the
+	// vulnerability's name lives on the rule. Whichever is not the title
+	// becomes part of the evidence, so nothing is lost either way.
+	TitleFrom string `yaml:"title_from"`
+
+	// HelpAs says what the SARIF help field means for this tool: "fix" (the
+	// default) or "description".
+	//
+	// SARIF calls it help text, not remediation. Semgrep puts the fix there;
+	// govulncheck puts a description of the vulnerability. Presenting the
+	// second under a "Fix:" heading tells an operator to do something that
+	// the text does not say.
+	HelpAs  string        `yaml:"help_as"`
 	Mapping Mapping       `yaml:"mapping"`
 	Class   finding.Class `yaml:"class"`
 
@@ -158,6 +183,20 @@ func (c *Config) Validate() error {
 	}
 	if c.MaxOutputBytes <= 0 {
 		c.MaxOutputBytes = defaultMaxOutput
+	}
+	switch c.TitleFrom {
+	case "", "message":
+		c.TitleFrom = "message"
+	case "rule":
+	default:
+		return fmt.Errorf("exec: %s: title_from: want \"message\" or \"rule\", got %q", c.ID, c.TitleFrom)
+	}
+	switch c.HelpAs {
+	case "", "fix":
+		c.HelpAs = "fix"
+	case "description":
+	default:
+		return fmt.Errorf("exec: %s: help_as: want \"fix\" or \"description\", got %q", c.ID, c.HelpAs)
 	}
 	if c.DefaultSeverity == "" {
 		c.DefaultSeverity = finding.SeverityMedium

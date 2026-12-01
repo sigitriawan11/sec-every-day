@@ -17,8 +17,9 @@ import (
 
 // Scanner adapts an external tool to the plugin.Scanner contract.
 type Scanner struct {
-	cfg  Config
-	tmpl []*template.Template
+	cfg     Config
+	tmpl    []*template.Template
+	dirTmpl *template.Template
 }
 
 // New builds a scanner from a validated config.
@@ -33,6 +34,14 @@ func New(cfg Config) (*Scanner, error) {
 			return nil, fmt.Errorf("exec: %s: argument %d: %w", cfg.ID, i, err)
 		}
 		s.tmpl = append(s.tmpl, t)
+	}
+
+	if cfg.Dir != "" {
+		t, err := template.New(cfg.ID + "-dir").Option("missingkey=error").Parse(cfg.Dir)
+		if err != nil {
+			return nil, fmt.Errorf("exec: %s: dir: %w", cfg.ID, err)
+		}
+		s.dirTmpl = t
 	}
 	return s, nil
 }
@@ -77,6 +86,14 @@ func (s *Scanner) Scan(ctx context.Context, t plugin.Target, emit plugin.Emit) e
 	// Run the binary directly, never through an interpreter: a target
 	// reference containing metacharacters is an argument, not a command.
 	cmd := osexec.CommandContext(ctx, s.cfg.Command, args...)
+
+	if s.dirTmpl != nil {
+		var b strings.Builder
+		if err := s.dirTmpl.Execute(&b, t); err != nil {
+			return fmt.Errorf("exec: %s: dir: %w", s.cfg.ID, err)
+		}
+		cmd.Dir = b.String()
+	}
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &limitedWriter{w: &stdout, remaining: s.cfg.MaxOutputBytes}

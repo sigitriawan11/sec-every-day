@@ -301,3 +301,90 @@ func TestSecretFindingsGroupByTheToolRule(t *testing.T) {
 		t.Fatalf("secret identity rule = %q, want the constant", got[0].Identity.RuleID)
 	}
 }
+
+// Not every tool takes its target as a flag; Go's own tooling works from the
+// directory it is run in.
+func TestWorkingDirectoryIsTemplatedFromTheTarget(t *testing.T) {
+	cfg := gitleaksConfig()
+	cfg.Command = "cat"
+	cfg.Args = []string{"gitleaks.json"} // relative: only resolvable from the right directory
+	cfg.Dir = "{{.Ref}}/testdata"
+
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := conformance.Collect(context.Background(), s,
+		plugin.Target{ID: "repo:api", Kind: plugin.TargetRepo, Ref: "."})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d findings; the working directory was not applied", len(got))
+	}
+}
+
+// Tools disagree about what belongs where. Semgrep's result message is the
+// finding; govulncheck's explains reachability while the vulnerability's name
+// lives on the rule.
+func TestTitleFromRuleKeepsBothTexts(t *testing.T) {
+	base := Config{
+		ID: "semgrep", Command: "cat", Args: []string{"testdata/semgrep.sarif"},
+		Format: FormatSARIF, Class: finding.ClassCode,
+		Kinds: []plugin.TargetKind{plugin.TargetRepo}, Tier: plugin.TierPassive,
+	}
+
+	fromMessage := scan(t, base, repoTarget())
+	if fromMessage[0].Title != "User input concatenated into a SQL query" {
+		t.Fatalf("default title = %q, want the result message", fromMessage[0].Title)
+	}
+
+	base.TitleFrom = "rule"
+	fromRule := scan(t, base, repoTarget())
+	if fromRule[0].Title != "Possible SQL injection" {
+		t.Fatalf("title = %q, want the rule description", fromRule[0].Title)
+	}
+	// Nothing is discarded: the message moves into the evidence.
+	if !strings.Contains(fromRule[0].Evidence.Content, "concatenated into a SQL query") {
+		t.Fatalf("the message was lost: %q", fromRule[0].Evidence.Content)
+	}
+}
+
+// SARIF calls it help text, not remediation. Presenting a description under a
+// "Fix:" heading tells an operator to do something the text does not say.
+func TestHelpAsDescriptionDoesNotBecomeAFix(t *testing.T) {
+	base := Config{
+		ID: "semgrep", Command: "cat", Args: []string{"testdata/semgrep.sarif"},
+		Format: FormatSARIF, Class: finding.ClassCode,
+		Kinds: []plugin.TargetKind{plugin.TargetRepo}, Tier: plugin.TierPassive,
+	}
+
+	asFix := scan(t, base, repoTarget())
+	if !strings.Contains(asFix[0].Fix, "parameterised") {
+		t.Fatalf("default should treat help as a fix: %q", asFix[0].Fix)
+	}
+
+	base.HelpAs = "description"
+	asDesc := scan(t, base, repoTarget())
+	if asDesc[0].Fix != "" {
+		t.Fatalf("help was still presented as a fix: %q", asDesc[0].Fix)
+	}
+	if !strings.Contains(asDesc[0].Evidence.Content, "parameterised") {
+		t.Fatalf("the help text was discarded rather than moved: %q", asDesc[0].Evidence.Content)
+	}
+}
+
+func TestSARIFOptionsAreValidated(t *testing.T) {
+	for name, mutate := range map[string]func(*Config){
+		"title_from": func(c *Config) { c.TitleFrom = "nonsense" },
+		"help_as":    func(c *Config) { c.HelpAs = "nonsense" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := gitleaksConfig()
+			mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("an unknown %s was accepted", name)
+			}
+		})
+	}
+}

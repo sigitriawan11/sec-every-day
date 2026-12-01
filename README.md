@@ -165,8 +165,16 @@ is how people learn to ignore both.
 
 A scanner is a YAML file describing a command and how to read its output —
 SARIF, or any JSON located by dotted paths. The examples in
-[configs/scanners](configs/scanners) cover gitleaks, trivy, semgrep, and
-checkov, and are loaded and validated by a test so a broken one cannot ship.
+[configs/scanners](configs/scanners) cover gitleaks, trivy, semgrep, checkov,
+and govulncheck, and are loaded and validated by a test so a broken one cannot
+ship.
+
+The `govulncheck` one is worth reading as an example, because its severity map
+is not a severity map. govulncheck encodes reachability in the SARIF level —
+`error` when your code calls a vulnerable function, `warning` when it imports
+the package without calling it, `note` when the module is merely in the graph.
+Mapping those to critical, medium, and low is what turns a dependency scan
+from a list into a queue.
 
 ### Credentials
 

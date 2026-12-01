@@ -1,0 +1,60 @@
+# govulncheck — vulnerabilities in Go code, including the standard library.
+#
+# Worth having alongside osv-scanner rather than instead of it. osv-scanner
+# reads the module graph; govulncheck also covers the standard library, which
+# is what Go's own security releases patch — and it performs reachability
+# analysis, reporting what the code can actually get to rather than everything
+# present in the dependency tree.
+#
+# Install: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+id: govulncheck
+command: govulncheck
+
+# govulncheck has no target flag: it analyses the module in its working
+# directory. Hence dir rather than an argument.
+dir: "{{.Ref}}"
+args:
+  - -format=sarif
+  - ./...
+
+format: sarif
+class: dependency
+
+# The rule names the vulnerability; the result message explains reachability.
+# Taking the title from the rule puts "Denial of service via crafted
+# Accept-Language header" in the headline and keeps the reachability sentence
+# in the evidence, where it belongs.
+title_from: rule
+
+# govulncheck's help text describes the vulnerability rather than how to fix
+# it. Showing that under a "Fix:" heading would tell an operator to do
+# something the text does not say.
+help_as: description
+kinds: [repo]
+tier: 0
+needs_net: true
+
+timeout: 5m
+
+# The severity map is the whole reason to prefer this tool, and it is not a
+# severity map at all — govulncheck encodes reachability in the SARIF level:
+#
+#   error    your code calls a vulnerable function
+#   warning  your code imports a vulnerable package, but calls nothing in it
+#   note     the vulnerable module is in the graph and nothing imports it
+#
+# That gradient is what turns a dependency scan from a list into a queue. A
+# reachable vulnerability is work; one three modules away that nothing calls
+# is a note to act on at the next upgrade, and ranking them the same is how a
+# backlog becomes unreadable.
+severity:
+  error: critical
+  warning: medium
+  note: low
+default_severity: low
+
+# govulncheck exits 3 when it finds something, and 0 when it does not.
+# Reading that as a crashed scan would turn every project with a known
+# vulnerability into a reported outage.
+success_exit_codes: [0, 3]
