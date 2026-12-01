@@ -157,14 +157,29 @@ func (c Config) Resolve(p string) string {
 	return filepath.Join(c.dir, p)
 }
 
+// pathRefKinds are the target kinds whose Ref is a filesystem path, and so
+// resolves against the config file.
+//
+// The others address something on a network — a hostname, a URL, an image
+// reference — and resolving those as paths turns "example.com" into a
+// directory under wherever the config happens to live.
+var pathRefKinds = map[plugin.TargetKind]bool{
+	plugin.TargetRepo:     true,
+	plugin.TargetManifest: true,
+}
+
 // PluginTargets converts the configured targets to the plugin form.
 func (c Config) PluginTargets() []plugin.Target {
 	out := make([]plugin.Target, 0, len(c.Targets))
 	for _, t := range c.Targets {
+		ref := t.Ref
+		if pathRefKinds[t.Kind] {
+			ref = c.Resolve(ref)
+		}
 		out = append(out, plugin.Target{
 			ID:       t.ID,
 			Kind:     t.Kind,
-			Ref:      c.Resolve(t.Ref),
+			Ref:      ref,
 			Labels:   t.Labels,
 			Internet: t.Internet,
 		})

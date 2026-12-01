@@ -812,3 +812,69 @@ func TestRemovedTargetIsForgotten(t *testing.T) {
 		t.Fatalf("a target no longer configured was kept in state: %s", raw)
 	}
 }
+
+// --- builtin scanners -----------------------------------------------------
+
+func TestBuiltinTLSScannerRuns(t *testing.T) {
+	// A server presenting a self-signed certificate: enough to prove the
+	// scanner is wired in and reporting.
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	t.Cleanup(srv.Close)
+	host := strings.TrimPrefix(srv.URL, "https://")
+
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "secday.yaml"), `
+version: 1
+targets:
+  - id: site:local
+    kind: site
+    ref: `+host+`
+scanners:
+  - builtin:tls
+gate:
+  fail_on: high
+baseline: .secday/baseline.json
+waivers: .secday/waivers.yaml
+enrich:
+  enabled: false
+`)
+
+	var out, errb bytes.Buffer
+	code := run([]string{"scan", "-config", filepath.Join(dir, "secday.yaml"), "-no-color", "-verbose"}, &out, &errb)
+
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for a self-signed certificate\n%s%s", code, out.String(), errb.String())
+	}
+	if !strings.Contains(out.String(), "self-signed") {
+		t.Fatalf("the finding was not reported:\n%s", out.String())
+	}
+}
+
+func TestUnknownBuiltinIsRejectedWithTheAvailableNames(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "secday.yaml"), `
+version: 1
+targets:
+  - id: site:local
+    kind: site
+    ref: example.com
+scanners:
+  - builtin:nonsense
+baseline: .secday/baseline.json
+waivers: .secday/waivers.yaml
+enrich:
+  enabled: false
+`)
+
+	var out, errb bytes.Buffer
+	code := run([]string{"scan", "-config", filepath.Join(dir, "secday.yaml")}, &out, &errb)
+
+	if code != exitUsage {
+		t.Fatalf("exit = %d, want a usage error", code)
+	}
+	// An error that names the mistake without naming the alternatives makes
+	// somebody go and read the source.
+	if !strings.Contains(errb.String(), "builtin:tls") {
+		t.Fatalf("the error does not list what is available: %q", errb.String())
+	}
+}

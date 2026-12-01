@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
 	"github.com/sigitriawan11/sec-every-day/pkg/report"
 	execscan "github.com/sigitriawan11/sec-every-day/pkg/scanner/exec"
+	"github.com/sigitriawan11/sec-every-day/pkg/scanner/tlsprobe"
 	"github.com/sigitriawan11/sec-every-day/pkg/secret"
 	"github.com/sigitriawan11/sec-every-day/pkg/state"
 )
@@ -210,18 +212,31 @@ func describeStale(stale []state.Stale) []string {
 	return out
 }
 
+// builtinPrefix marks a scanner that ships with this binary rather than
+// wrapping an external tool.
+const builtinPrefix = "builtin:"
+
+// builtins are the checks implemented natively.
+//
+// The project's rule is to orchestrate scanners rather than write them,
+// because scanner authors maintain vulnerability data a small project cannot.
+// These are outside that rule: there is no catalogue to keep current, only
+// protocol inspection the standard library already does, and wrapping an
+// external tool would add a dependency to learn an expiry date the runtime
+// hands us for free.
+var builtins = map[string]func() plugin.Scanner{
+	"tls": func() plugin.Scanner { return tlsprobe.New() },
+}
+
 // buildRegistry loads every configured scanner definition.
 func buildRegistry(cfg config.Config) (*plugin.Registry, error) {
 	reg, err := plugin.NewRegistry(cfg.MaxTier)
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range cfg.Scanners {
-		sc, err := execscan.LoadConfig(cfg.Resolve(p))
-		if err != nil {
-			return nil, err
-		}
-		s, err := execscan.New(sc)
+
+	for _, ref := range cfg.Scanners {
+		s, err := loadScanner(cfg, ref)
 		if err != nil {
 			return nil, err
 		}
@@ -230,6 +245,32 @@ func buildRegistry(cfg config.Config) (*plugin.Registry, error) {
 		}
 	}
 	return reg, nil
+}
+
+func loadScanner(cfg config.Config, ref string) (plugin.Scanner, error) {
+	if name, ok := strings.CutPrefix(ref, builtinPrefix); ok {
+		make, known := builtins[name]
+		if !known {
+			return nil, fmt.Errorf("unknown builtin scanner %q (available: %s)",
+				name, strings.Join(builtinNames(), ", "))
+		}
+		return make(), nil
+	}
+
+	sc, err := execscan.LoadConfig(cfg.Resolve(ref))
+	if err != nil {
+		return nil, err
+	}
+	return execscan.New(sc)
+}
+
+func builtinNames() []string {
+	out := make([]string, 0, len(builtins))
+	for name := range builtins {
+		out = append(out, builtinPrefix+name)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // buildEnricher assembles the exploitation-context feeds.

@@ -172,6 +172,32 @@ This tool reports committed credentials as findings. If it invited you to
 paste a token into a file that goes into git, its own scanner would flag that
 file — correctly.
 
+### Built-in checks
+
+Some checks ship in the binary rather than wrapping an external tool:
+
+```yaml
+targets:
+  - id: site:api
+    kind: site
+    ref: api.example.com
+    internet: true
+
+scanners:
+  - builtin:tls
+```
+
+`builtin:tls` reports certificate expiry with the actual dates, hostname
+mismatches, untrusted or self-signed chains, missing intermediates, obsolete
+protocol versions, and weak signature algorithms.
+
+The project's rule is to orchestrate scanners rather than write them, because
+scanner authors maintain vulnerability data a small project cannot. These sit
+outside that rule deliberately: there is no catalogue to keep current, only
+protocol inspection the standard library already does, and wrapping an
+external tool would add a dependency to learn an expiry date the runtime hands
+us for free.
+
 ### Prioritisation
 
 Severity alone is a poor queue. A CVSS 9.8 in a library nobody calls, on a

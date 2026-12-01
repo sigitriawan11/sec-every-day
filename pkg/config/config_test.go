@@ -180,3 +180,39 @@ func TestNotifierValidation(t *testing.T) {
 		})
 	}
 }
+
+// A hostname is not a path. Resolving one against the config directory turns
+// "example.com" into a directory that does not exist.
+func TestNetworkTargetRefsAreNotResolvedAsPaths(t *testing.T) {
+	p := writeConfig(t, `
+version: 1
+targets:
+  - {id: "repo:a", kind: repo, ref: "."}
+  - {id: "site:a", kind: site, ref: "example.com:443"}
+  - {id: "host:a", kind: host, ref: "web01.internal"}
+  - {id: "image:a", kind: image, ref: "ghcr.io/org/api:v3"}
+scanners: [x.yaml]
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	byID := map[string]string{}
+	for _, tg := range c.PluginTargets() {
+		byID[tg.ID] = tg.Ref
+	}
+
+	if byID["repo:a"] != filepath.Dir(p) {
+		t.Fatalf("a repo ref was not resolved: %q", byID["repo:a"])
+	}
+	for id, want := range map[string]string{
+		"site:a":  "example.com:443",
+		"host:a":  "web01.internal",
+		"image:a": "ghcr.io/org/api:v3",
+	} {
+		if byID[id] != want {
+			t.Errorf("%s ref = %q, want %q untouched", id, byID[id], want)
+		}
+	}
+}
