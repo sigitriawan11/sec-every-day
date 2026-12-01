@@ -17,6 +17,7 @@ import (
 	"github.com/sigitriawan11/sec-every-day/pkg/engine"
 	"github.com/sigitriawan11/sec-every-day/pkg/enrich"
 	"github.com/sigitriawan11/sec-every-day/pkg/finding"
+	"github.com/sigitriawan11/sec-every-day/pkg/halt"
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
 	"github.com/sigitriawan11/sec-every-day/pkg/report"
 	"github.com/sigitriawan11/sec-every-day/pkg/scanner/dnsprobe"
@@ -62,6 +63,16 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "secday: %v\n", err)
 		return exitUsage
+	}
+
+	// The kill switch stops a CI run as readily as it stops the scheduler.
+	// Checked before anything else: it is needed when things are going wrong,
+	// and a check placed after other work does not run when that work hangs.
+	if st := halt.Check(cfg.Resolve(cfg.Halt)); st.Engaged {
+		fmt.Fprintf(stderr, "secday: %s\n", st.Describe())
+		fmt.Fprintf(stderr, "secday: nothing was scanned, so the result is unknown rather than clean\n")
+		// The same code as a scan that did not complete, for the same reason.
+		return 2
 	}
 
 	policy := cfg.Policy()

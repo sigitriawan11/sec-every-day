@@ -11,6 +11,7 @@ import (
 
 	"github.com/sigitriawan11/sec-every-day/pkg/baseline"
 	"github.com/sigitriawan11/sec-every-day/pkg/finding"
+	"github.com/sigitriawan11/sec-every-day/pkg/halt"
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
 	"github.com/sigitriawan11/sec-every-day/pkg/secret"
 	"gopkg.in/yaml.v3"
@@ -127,6 +128,9 @@ type Config struct {
 	// Store holds findings, history, target state, snapshots and the audit
 	// trail. The CLI and the server open the same file. See ADR-0004.
 	Store string `yaml:"store"`
+	// Halt is the kill switch file. It defaults to HALT beside the store, so
+	// `touch .secday/HALT` is the gesture whatever else is configured.
+	Halt string `yaml:"halt"`
 	// State and Snapshots are the JSON files earlier versions used. They are
 	// now only an import source: a store with no rows picks them up on first
 	// open, and the files are left where they are afterwards.
@@ -284,6 +288,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Store == "" {
 		c.Store = ".secday/secday.db"
+	}
+	if c.Halt == "" {
+		c.Halt = halt.Path(filepath.Dir(c.Store))
 	}
 	return nil
 }

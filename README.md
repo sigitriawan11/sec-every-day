@@ -282,6 +282,28 @@ day it is first observed is not reported here, because nothing changed.
 Absolute checks on exposed data services are a different job and belong to
 v0.3.
 
+### The kill switch
+
+```sh
+touch .secday/HALT          # stop scanning
+secday halt "incident 42"   # the same file, with a reason and a timestamp
+secday halt -status
+secday resume
+```
+
+Checked before every scan begins, by the scheduler and by `secday scan` alike,
+so the same gesture stops a CI run.
+
+It is a file because a kill switch is needed exactly when things are going
+wrong, which is when an API endpoint is least likely to answer. A file works
+from a shell, from a configuration management tool, and from somebody's phone
+over SSH. If the file cannot be read at all, scanning stops: when we cannot
+tell whether somebody asked us to stop, stopping is the answer that cannot
+cause harm.
+
+A halted run exits 2 — the same code as a scan that did not complete, for the
+same reason. Nothing was examined, so the result is unknown rather than clean.
+
 ### Prioritisation
 
 Severity alone is a poor queue. A CVSS 9.8 in a library nobody calls, on a

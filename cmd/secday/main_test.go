@@ -1108,3 +1108,74 @@ func snapshotRecorded(t *testing.T, dir, targetID, kind string) bool {
 	_, ok := snaps.Get(targetID, kind)
 	return ok
 }
+
+// --- the kill switch ------------------------------------------------------
+
+// The gesture the documentation promises has to stop a CI run too.
+func TestTouchingTheHaltFileStopsAScan(t *testing.T) {
+	p := newProject(t)
+
+	// It works normally first.
+	if code, _, _ := p.run(); code != 1 {
+		t.Fatalf("baseline exit = %d", code)
+	}
+
+	write(t, filepath.Join(p.dir, ".secday", "HALT"), "")
+
+	code, out, errOut := p.run()
+	if code != 2 {
+		t.Fatalf("exit = %d, want 2 — nothing ran, so the result is unknown\n%s", code, out)
+	}
+	if !strings.Contains(errOut, "halted") {
+		t.Fatalf("the refusal was not explained: %q", errOut)
+	}
+	if !strings.Contains(errOut, "unknown rather than clean") {
+		t.Fatalf("the report does not say the result is unknown: %q", errOut)
+	}
+	if strings.Contains(out, "BLOCKING") {
+		t.Fatal("a scan ran despite the kill switch")
+	}
+}
+
+func TestHaltAndResumeCommands(t *testing.T) {
+	p := newProject(t)
+
+	var out, errb bytes.Buffer
+	if code := run([]string{"halt", "-config", p.cfgPath(), "incident", "42"}, &out, &errb); code != 0 {
+		t.Fatalf("halt exit = %d: %s", code, errb.String())
+	}
+
+	// The reason has to survive, or the next person has to guess.
+	out.Reset()
+	if code := run([]string{"halt", "-config", p.cfgPath(), "-status"}, &out, &errb); code != 1 {
+		t.Fatalf("status exit = %d while halted", code)
+	}
+	if !strings.Contains(out.String(), "incident 42") {
+		t.Fatalf("the reason was lost: %q", out.String())
+	}
+
+	if code, _, _ := p.run(); code != 2 {
+		t.Fatalf("a scan ran after halt: exit %d", code)
+	}
+
+	out.Reset()
+	if code := run([]string{"resume", "-config", p.cfgPath()}, &out, &errb); code != 0 {
+		t.Fatalf("resume exit = %d: %s", code, errb.String())
+	}
+
+	out.Reset()
+	if code := run([]string{"halt", "-config", p.cfgPath(), "-status"}, &out, &errb); code != 0 {
+		t.Fatalf("status exit = %d after resume", code)
+	}
+	if code, _, _ := p.run(); code != 1 {
+		t.Fatalf("scanning did not resume: exit %d", code)
+	}
+}
+
+func TestResumingWhenNotHaltedIsFine(t *testing.T) {
+	p := newProject(t)
+	var out, errb bytes.Buffer
+	if code := run([]string{"resume", "-config", p.cfgPath()}, &out, &errb); code != 0 {
+		t.Fatalf("exit = %d: %s", code, errb.String())
+	}
+}

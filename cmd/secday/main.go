@@ -30,6 +30,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdScan(args[1:], stdout, stderr)
 	case "notify-test":
 		return cmdNotifyTest(args[1:], stdout, stderr)
+	case "halt":
+		return cmdHalt(args[1:], stdout, stderr)
+	case "resume":
+		return cmdResume(args[1:], stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintf(stdout, "secday %s\n", version)
 		return 0
@@ -52,6 +56,8 @@ USAGE
 COMMANDS
   scan         Scan the configured targets and apply the gate policy
   notify-test  Send a synthetic message to every configured notifier
+  halt         Stop all scanning (same effect as: touch .secday/HALT)
+  resume       Permit scanning again
   version      Print the version
   help         Print this message
 
