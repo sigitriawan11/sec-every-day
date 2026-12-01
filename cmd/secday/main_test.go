@@ -878,3 +878,92 @@ enrich:
 		t.Fatalf("the error does not list what is available: %q", errb.String())
 	}
 }
+
+func TestBuiltinHTTPScannerRuns(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	}))
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "secday.yaml"), `
+version: 1
+targets:
+  - id: site:local
+    kind: site
+    ref: `+srv.URL+`
+scanners:
+  - builtin:http
+gate:
+  fail_on: high
+baseline: .secday/baseline.json
+waivers: .secday/waivers.yaml
+enrich:
+  enabled: false
+`)
+
+	var out, errb bytes.Buffer
+	code := run([]string{"scan", "-config", filepath.Join(dir, "secday.yaml"), "-no-color"}, &out, &errb)
+
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1\n%s%s", code, out.String(), errb.String())
+	}
+	if !strings.Contains(out.String(), "CORS allows any origin") {
+		t.Fatalf("the finding was not reported:\n%s", out.String())
+	}
+}
+
+// Probing should be switched on deliberately, not inherited from a default.
+func TestActiveScannerNeedsTheTierRaised(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.env" {
+			w.Write([]byte("APP_KEY=base64:abcdef\nDB_PASSWORD=x\n"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg := func(maxTier string) string {
+		return `
+version: 1
+targets:
+  - id: site:local
+    kind: site
+    ref: ` + srv.URL + `
+scanners:
+  - builtin:http-paths
+` + maxTier + `
+gate:
+  fail_on: high
+baseline: .secday/baseline.json
+waivers: .secday/waivers.yaml
+enrich:
+  enabled: false
+`
+	}
+
+	// Default ceiling: the scanner is registered but never selected.
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "secday.yaml"), cfg(""))
+	var out, errb bytes.Buffer
+	if code := run([]string{"scan", "-config", filepath.Join(dir, "secday.yaml"), "-no-color"}, &out, &errb); code != 0 {
+		t.Fatalf("exit = %d at the passive ceiling\n%s", code, out.String())
+	}
+	if strings.Contains(out.String(), "Environment file") {
+		t.Fatalf("an active scanner ran at the passive ceiling:\n%s", out.String())
+	}
+
+	// Raised deliberately: now it runs.
+	dir2 := t.TempDir()
+	write(t, filepath.Join(dir2, "secday.yaml"), cfg("max_tier: 1"))
+	out.Reset()
+	errb.Reset()
+	if code := run([]string{"scan", "-config", filepath.Join(dir2, "secday.yaml"), "-no-color"}, &out, &errb); code != 1 {
+		t.Fatalf("exit = %d with max_tier 1\n%s%s", code, out.String(), errb.String())
+	}
+	if !strings.Contains(out.String(), "Environment file") {
+		t.Fatalf("the exposed file was not reported:\n%s", out.String())
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
 	"github.com/sigitriawan11/sec-every-day/pkg/report"
 	execscan "github.com/sigitriawan11/sec-every-day/pkg/scanner/exec"
+	"github.com/sigitriawan11/sec-every-day/pkg/scanner/httpprobe"
 	"github.com/sigitriawan11/sec-every-day/pkg/scanner/tlsprobe"
 	"github.com/sigitriawan11/sec-every-day/pkg/secret"
 	"github.com/sigitriawan11/sec-every-day/pkg/state"
@@ -225,7 +226,13 @@ const builtinPrefix = "builtin:"
 // external tool would add a dependency to learn an expiry date the runtime
 // hands us for free.
 var builtins = map[string]func() plugin.Scanner{
-	"tls": func() plugin.Scanner { return tlsprobe.New() },
+	"tls":  func() plugin.Scanner { return tlsprobe.New() },
+	"http": func() plugin.Scanner { return httpprobe.NewHeaders() },
+	// Asking for /.env is endpoint discovery rather than reading what an
+	// endpoint volunteers, so this one is tier 1 and a registry left at the
+	// default passive ceiling will not run it. That is deliberate: probing
+	// should be switched on, not inherited.
+	"http-paths": func() plugin.Scanner { return httpprobe.NewPaths() },
 }
 
 // buildRegistry loads every configured scanner definition.

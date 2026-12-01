@@ -185,11 +185,26 @@ targets:
 
 scanners:
   - builtin:tls
+  - builtin:http
 ```
 
-`builtin:tls` reports certificate expiry with the actual dates, hostname
-mismatches, untrusted or self-signed chains, missing intermediates, obsolete
-protocol versions, and weak signature algorithms.
+| Scanner | Tier | What it does |
+|---|---|---|
+| `builtin:tls` | passive | Certificate expiry with the actual dates, hostname mismatches, untrusted and self-signed chains, missing intermediates, obsolete protocols, weak signatures |
+| `builtin:http` | passive | Security headers, cookie flags per cookie, CORS wildcard with credentials, version banners |
+| `builtin:http-paths` | **active** | Asks for `/.env`, `/.git/HEAD`, `/backup.sql` and similar |
+
+`builtin:http-paths` is tier 1, so the default passive ceiling will not run
+it. Probing should be switched on deliberately, not inherited:
+
+```yaml
+max_tier: 1
+```
+
+It establishes what the endpoint does with a path that cannot exist before
+trusting any status code, and every candidate has a content check — plenty of
+applications answer 200 with their own error page, and a check that trusts the
+status reports every path as exposed.
 
 The project's rule is to orchestrate scanners rather than write them, because
 scanner authors maintain vulnerability data a small project cannot. These sit
