@@ -11,6 +11,7 @@ else.
 | [0001](0001-finding-model.md) | Finding identity, lifecycle, and deduplication | Accepted (amended) |
 | [0002](0002-plugin-interfaces.md) | Plugin interfaces: Scanner, Notifier, Target | Accepted |
 | [0003](0003-configuration-and-credentials.md) | Configuration layering and credential storage | Accepted |
+| [0004](0004-the-server.md) | The server: storage, exposure, authentication, scheduling | Accepted |
 
 ## Amending one
 

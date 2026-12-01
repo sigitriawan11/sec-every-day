@@ -364,6 +364,9 @@ built:
   Target contracts
 - [ADR-0003](docs/adr/0003-configuration-and-credentials.md) — configuration
   layering, and why a credential is never written in a config file
+- [ADR-0004](docs/adr/0004-the-server.md) — the server: one store, why it
+  refuses to leave loopback unauthenticated, and why Telegram arrives by long
+  polling
 
 Disagreeing with one of these is welcome. Open an issue referencing its number.
 
