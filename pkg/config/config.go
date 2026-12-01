@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/sigitriawan11/sec-every-day/pkg/baseline"
 	"github.com/sigitriawan11/sec-every-day/pkg/finding"
@@ -34,6 +35,10 @@ type Target struct {
 type Gate struct {
 	FailOn      finding.Severity `yaml:"fail_on"`
 	MinPriority int              `yaml:"min_priority"`
+	// FailOnStale treats a target that has stopped reporting as a reason to
+	// fail, alongside a scan that did not complete. Off by default on the
+	// CLI, where the state file often does not survive between runs.
+	FailOnStale bool `yaml:"fail_on_stale"`
 	// RequireScansSucceeded defaults to true and is a pointer so that an
 	// explicit `false` can be told apart from an omitted field. Turning this
 	// off lets a build pass because a check did not run, so it must be a
@@ -81,6 +86,31 @@ type Route struct {
 // of surprise this system cannot afford.
 func (n Notifier) Active() bool { return n.Enabled == nil || *n.Enabled }
 
+// Enrich configures the exploitation-context feeds.
+//
+// Both are downloaded whole and matched locally. The per-CVE lookup APIs these
+// services offer would be smaller and simpler, and would tell a third party
+// exactly which vulnerabilities you have.
+type Enrich struct {
+	// Enabled defaults to true. A pointer so an explicit false is
+	// distinguishable from an omitted field.
+	Enabled *bool `yaml:"enabled"`
+	// Offline uses the cache only and never reaches the network, for
+	// air-gapped runners.
+	Offline bool `yaml:"offline"`
+	// CacheDir holds the downloaded feeds. Relative to the config file.
+	CacheDir string `yaml:"cache_dir"`
+	// TTL is how long a cached feed stays current. Both feeds publish daily.
+	TTL time.Duration `yaml:"ttl"`
+	// KEVURL and EPSSURL override the published endpoints, for a mirror or an
+	// internal copy.
+	KEVURL  string `yaml:"kev_url"`
+	EPSSURL string `yaml:"epss_url"`
+}
+
+// Active reports whether enrichment should run.
+func (e Enrich) Active() bool { return e.Enabled == nil || *e.Enabled }
+
 // Config is the whole project file.
 type Config struct {
 	Version int `yaml:"version"`
@@ -90,9 +120,20 @@ type Config struct {
 
 	Notifiers []Notifier `yaml:"notifiers"`
 
+	Enrich   Enrich `yaml:"enrich"`
 	Gate     Gate   `yaml:"gate"`
 	Baseline string `yaml:"baseline"`
-	Waivers  string `yaml:"waivers"`
+
+	// State remembers when each target last reported. See pkg/state.
+	State string `yaml:"state"`
+	// StaleAfter is how long a target may go without a successful scan before
+	// it is reported. Zero disables the check.
+	//
+	// Silencing the monitor is the cheapest way to silence the monitoring, so
+	// absence is itself a signal — but only where the state file survives
+	// between runs.
+	StaleAfter time.Duration `yaml:"stale_after"`
+	Waivers    string        `yaml:"waivers"`
 
 	// MaxTier caps scanner intrusiveness for the whole run. It defaults to 0
 	// (passive): anything that probes a live system must be switched on
@@ -210,6 +251,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Waivers == "" {
 		c.Waivers = ".secday/waivers.yaml"
+	}
+	if c.Enrich.CacheDir == "" {
+		c.Enrich.CacheDir = ".secday/cache"
+	}
+	if c.State == "" {
+		c.State = ".secday/state.json"
 	}
 	return nil
 }

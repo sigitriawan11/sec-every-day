@@ -19,6 +19,12 @@ import (
 type Options struct {
 	Colour  bool
 	Verbose bool
+	// Stale lists targets that have stopped reporting.
+	Stale []string
+	// Degraded names enrichment feeds that could not be refreshed. A priority
+	// computed without KEV looks exactly like one computed with it, so the
+	// gap is stated rather than left to be inferred.
+	Degraded []string
 }
 
 // ColourEnabled reports whether ANSI codes should be used, honouring the
@@ -84,6 +90,28 @@ func Text(w io.Writer, res baseline.Result, opts Options) error {
 			if o.Err != "" {
 				fmt.Fprintf(&b, "      %s\n", p.wrap(dim, trim(o.Err, 300)))
 			}
+		}
+		b.WriteString("\n")
+	}
+
+	// Stale targets sit with the failed scans, above everything else: both
+	// mean the estate was not fully examined, and both are easy to miss
+	// precisely because they produce no findings.
+	if len(opts.Stale) > 0 {
+		b.WriteString(p.wrap(bold+red, fmt.Sprintf("TARGETS THAT STOPPED REPORTING (%d)", len(opts.Stale))))
+		b.WriteString("\n")
+		b.WriteString(p.wrap(dim, "  Silence is not the same as safety.\n"))
+		for _, line := range opts.Stale {
+			fmt.Fprintf(&b, "  %s\n", line)
+		}
+		b.WriteString("\n")
+	}
+
+	if len(opts.Degraded) > 0 {
+		b.WriteString(p.wrap(bold+yellow, "PRIORITIES COMPUTED WITH LESS INFORMATION"))
+		b.WriteString("\n")
+		for _, d := range opts.Degraded {
+			fmt.Fprintf(&b, "  %s\n", p.wrap(dim, d))
 		}
 		b.WriteString("\n")
 	}

@@ -14,11 +14,13 @@ import (
 	"github.com/sigitriawan11/sec-every-day/pkg/baseline"
 	"github.com/sigitriawan11/sec-every-day/pkg/config"
 	"github.com/sigitriawan11/sec-every-day/pkg/engine"
+	"github.com/sigitriawan11/sec-every-day/pkg/enrich"
 	"github.com/sigitriawan11/sec-every-day/pkg/finding"
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
 	"github.com/sigitriawan11/sec-every-day/pkg/report"
 	execscan "github.com/sigitriawan11/sec-every-day/pkg/scanner/exec"
 	"github.com/sigitriawan11/sec-every-day/pkg/secret"
+	"github.com/sigitriawan11/sec-every-day/pkg/state"
 )
 
 const (
@@ -39,6 +41,7 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 		verbose     = fs.Bool("verbose", false, "show evidence, remediation, and fingerprints")
 		noNotify    = fs.Bool("no-notify", false, "do not send configured notifications")
 		noColour    = fs.Bool("no-color", false, "disable ANSI colour")
+		offline     = fs.Bool("offline", false, "never reach the network; use cached feeds only")
 		concurrency = fs.Int("concurrency", 0, "simultaneous scans (0 picks a conservative default)")
 	)
 	fs.Usage = func() {
@@ -93,7 +96,29 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 		eng.Concurrency = *concurrency
 	}
 
+	// Exploitation context, if it is available. A feed being unreachable
+	// never stops a scan — the findings are still real — but the gap is
+	// reported rather than hidden, because a priority computed without KEV
+	// looks exactly like one computed with it.
+	var degraded []string
+	if cfg.Enrich.Active() {
+		en := buildEnricher(cfg, *offline)
+		en.Refresh(ctx)
+		degraded = en.Degraded()
+		eng.Enrich = en
+	}
+
 	now := time.Now().UTC()
+
+	// Staleness is judged against the state as it stood before this run.
+	// Checking afterwards would clear every target it was meant to catch.
+	st, err := state.Load(cfg.Resolve(cfg.State))
+	if err != nil {
+		fmt.Fprintf(stderr, "secday: %v\n", err)
+		return exitInternal
+	}
+	stale := st.Stale(cfg.StaleAfter, now)
+
 	result := eng.Run(ctx, cfg.PluginTargets(), now)
 
 	base := baseline.Baseline{Version: baseline.Version}
@@ -121,7 +146,7 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 			return exitInternal
 		}
 	case "text":
-		opts := report.Options{Verbose: *verbose}
+		opts := report.Options{Verbose: *verbose, Degraded: degraded, Stale: describeStale(stale)}
 		if !*noColour {
 			opts.Colour = report.ColourEnabled(stdout)
 		}
@@ -134,7 +159,20 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	notifyGate(ctx, notifiers, gate, now, stderr)
+	notifyGate(ctx, notifiers, gate, stale, now, stderr)
+
+	// Record what this run managed to scan. Written even when the gate fails:
+	// the point is remembering that the attempt happened, not whether the
+	// code was clean.
+	targetIDs := make([]string, 0, len(cfg.Targets))
+	for _, t := range cfg.Targets {
+		targetIDs = append(targetIDs, t.ID)
+	}
+	st.Record(result.Outcomes, now)
+	st.Forget(targetIDs)
+	if err := st.Save(cfg.Resolve(cfg.State)); err != nil {
+		fmt.Fprintf(stderr, "secday: %v\n", err)
+	}
 
 	if *updateBase {
 		// A baseline is only written from a run that completed. Recording the
@@ -152,7 +190,24 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "secday: baseline written to %s (%d entries)\n", path, len(result.Findings))
 	}
 
+	if len(stale) > 0 && cfg.Gate.FailOnStale && gate.ExitCode() == 0 {
+		// Same code as a scan that did not complete: both answer "we could
+		// not look", which is a different problem from "we found something".
+		return 2
+	}
 	return gate.ExitCode()
+}
+
+func describeStale(stale []state.Stale) []string {
+	out := make([]string, 0, len(stale))
+	for _, s := range stale {
+		line := s.Describe()
+		if s.LastError != "" {
+			line += " — " + s.LastError
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // buildRegistry loads every configured scanner definition.
@@ -175,4 +230,18 @@ func buildRegistry(cfg config.Config) (*plugin.Registry, error) {
 		}
 	}
 	return reg, nil
+}
+
+// buildEnricher assembles the exploitation-context feeds.
+func buildEnricher(cfg config.Config, offline bool) *enrich.Enricher {
+	if cfg.Enrich.Offline {
+		offline = true
+	}
+	dir := cfg.Resolve(cfg.Enrich.CacheDir)
+	ttl := cfg.Enrich.TTL
+
+	return enrich.New(
+		enrich.NewKEV(dir, ttl, offline, nil, cfg.Enrich.KEVURL),
+		enrich.NewEPSS(dir, ttl, offline, nil, cfg.Enrich.EPSSURL),
+	)
 }

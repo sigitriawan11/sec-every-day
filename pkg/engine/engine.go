@@ -13,13 +13,25 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sigitriawan11/sec-every-day/pkg/enrich"
 	"github.com/sigitriawan11/sec-every-day/pkg/finding"
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
 )
 
+// Lookup supplies exploitation context for a vulnerability identifier. It is
+// optional: without it, priority is computed from severity and the asset
+// alone.
+type Lookup interface {
+	Lookup(vulnID string) (enrich.Data, bool)
+}
+
 // Engine runs scans.
 type Engine struct {
 	reg *plugin.Registry
+	// Enrich adds KEV membership and EPSS scores to the priority calculation.
+	// Nil disables it.
+	Enrich Lookup
+
 	// Concurrency bounds simultaneous scans.
 	//
 	// The ceiling is low on purpose. These scanners reach out to hosts and
@@ -158,7 +170,7 @@ func (e *Engine) absorb(merged map[string]*finding.Finding, r finding.Raw, t plu
 	if existing, ok := merged[fp]; ok {
 		// Already reported by another scanner. Merge rather than duplicate.
 		_ = existing.Merge(r, now)
-		existing.ApplyPriority(priorityInputs(t))
+		existing.ApplyPriority(e.priorityInputs(t, r.Identity.RuleID))
 		return
 	}
 	f, err := finding.New(r, now)
@@ -168,16 +180,25 @@ func (e *Engine) absorb(merged map[string]*finding.Finding, r finding.Raw, t plu
 		// adapter from poisoning a whole run.
 		return
 	}
-	f.ApplyPriority(priorityInputs(t))
+	f.ApplyPriority(e.priorityInputs(t, r.Identity.RuleID))
 	merged[fp] = &f
 }
 
-func priorityInputs(t plugin.Target) finding.PriorityInputs {
-	return finding.PriorityInputs{
+// priorityInputs gathers what is known about a finding's urgency: the asset
+// from the target, and exploitation evidence from the feeds.
+func (e *Engine) priorityInputs(t plugin.Target, vulnID string) finding.PriorityInputs {
+	in := finding.PriorityInputs{
 		Internet:    t.Internet,
 		Criticality: t.Criticality(),
-		// KEV and EPSS are enrichment feeds, wired in a later milestone.
 	}
+	if e.Enrich == nil {
+		return in
+	}
+	if d, ok := e.Enrich.Lookup(vulnID); ok {
+		in.KEV = d.KEV
+		in.EPSS = d.EPSS
+	}
+	return in
 }
 
 // Describe renders a one-line summary of what ran.

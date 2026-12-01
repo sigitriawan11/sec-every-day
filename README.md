@@ -3,11 +3,12 @@
 A security control plane for people who have a handful of servers and repos,
 not a security team.
 
-> **Status: pre-alpha.** There are no releases and no published binaries, but
-> `secday scan` now builds and runs: it scans, remembers what it found, and
-> fails only on what a change introduced. Telegram, the server, and every
-> scheduled check are still unwritten. Build it from source if you want to try
-> it; do not put it in anyone's critical path yet.
+> **Status: pre-alpha.** No releases and no published binaries yet, but v0.1 is
+> feature complete: `secday scan` scans, remembers what it found, ranks by real
+> exploitation evidence, tells Telegram, and fails only on what a change
+> introduced. The server, the web UI, and triage buttons are v0.2. Build from
+> source if you want to try it; it has not been through a release or anyone
+> else's infrastructure yet.
 
 ## The problem
 
@@ -79,7 +80,7 @@ Stated plainly so nobody is disappointed later:
 
 | Milestone | Scope | Status |
 |---|---|---|
-| v0.1 | Secret and dependency scanning, finding lifecycle, CI gate with baseline diff, Telegram | in progress — model, contracts, gate, exec adapter, CLI, and Telegram landed; KEV/EPSS enrichment and the dead man's switch remain |
+| v0.1 | Secret and dependency scanning, finding lifecycle, CI gate with baseline diff, Telegram | **feature complete** — needs real-world use, a release, and documentation |
 | v0.2 | Server, inventory, TLS, DNS, ports, headers | not started |
 | v0.3 | Containers, IaC, agentless host audit, backups | not started |
 | v0.4 | On-demand pentest | not started |
@@ -170,6 +171,52 @@ notifiers:
 This tool reports committed credentials as findings. If it invited you to
 paste a token into a file that goes into git, its own scanner would flag that
 file — correctly.
+
+### Prioritisation
+
+Severity alone is a poor queue. A CVSS 9.8 in a library nobody calls, on a
+service with no route from the internet, is not today's most urgent work. Two
+public feeds change that:
+
+```yaml
+enrich:
+  cache_dir: .secday/cache
+  ttl: 24h
+  # offline: true    # air-gapped runners: cache only, never the network
+```
+
+- **CISA KEV** — vulnerabilities known to be exploited in the wild. Evidence,
+  not prediction, and the strongest free re-ranking signal there is.
+- **EPSS** — the probability of exploitation in the next thirty days.
+
+Both are downloaded whole and matched locally. The per-CVE lookup APIs would
+be smaller and simpler, and would tell a third party exactly which
+vulnerabilities you have — not a trade worth making for a tool whose database
+is already a map of your weaknesses.
+
+A feed being unreachable never stops a scan; the findings are still real. It
+does change how they rank, so the report says so rather than leaving you to
+infer it from a number.
+
+### The dead man's switch
+
+```yaml
+stale_after: 48h
+gate:
+  fail_on_stale: true   # off by default — see the caveat
+```
+
+A target that stops reporting produces no findings, and no findings is what a
+healthy estate also produces. The only way to tell them apart is to track the
+absence. A host removed from the config, an expired credential, a scanner
+quietly failing for a week — all of them look like success until something
+counts the silence.
+
+**The caveat:** this needs `.secday/state.json` to survive between runs. On a
+host running scheduled scans it does. In CI it does not, unless you cache or
+commit it — and without persistence every run looks like the first, so nothing
+is ever stale. This check belongs properly to `secday serve`; what is here is
+the part that works today, which is why it does not fail a build by default.
 
 ### Telegram
 

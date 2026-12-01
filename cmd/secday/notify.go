@@ -12,6 +12,7 @@ import (
 	"github.com/sigitriawan11/sec-every-day/pkg/notifier/telegram"
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
 	"github.com/sigitriawan11/sec-every-day/pkg/secret"
+	"github.com/sigitriawan11/sec-every-day/pkg/state"
 )
 
 // buildNotifiers assembles the configured sinks.
@@ -73,12 +74,27 @@ func buildNotifiers(cfg config.Config, res *secret.Resolver) ([]plugin.Notifier,
 // the full report is already on stdout, so a failed send hides nothing — which
 // is why the same will not hold inside `secday serve`, where nobody is
 // watching a terminal.
-func notifyGate(ctx context.Context, notifiers []plugin.Notifier, res baseline.Result, at time.Time, stderr io.Writer) {
+func notifyGate(ctx context.Context, notifiers []plugin.Notifier, res baseline.Result, stale []state.Stale, at time.Time, stderr io.Writer) {
 	if len(notifiers) == 0 {
 		return
 	}
 
 	var events []plugin.Event
+
+	// A target that stopped reporting goes first, like a failed scan: both
+	// mean the estate was not examined, and neither produces findings to
+	// announce themselves with.
+	for _, st := range stale {
+		target := plugin.Target{ID: st.TargetID}
+		events = append(events, plugin.Event{
+			Kind:     plugin.EventTargetStale,
+			At:       at,
+			Severity: finding.SeverityHigh,
+			Message:  st.Describe(),
+			Err:      st.LastError,
+			Target:   &target,
+		})
+	}
 
 	// Failed scans go first, and separately, so they are never folded into a
 	// findings message and read as part of a clean result.

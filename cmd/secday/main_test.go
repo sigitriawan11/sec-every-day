@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // End-to-end tests drive the real command against a project built in a temp
@@ -66,11 +67,20 @@ targets:
     ref: .
 scanners:
   - secrets.yaml
-gate:
-  fail_on: high
 baseline: .secday/baseline.json
 waivers: .secday/waivers.yaml
-`+extra)
+`+unless(extra, "gate:", "gate:\n  fail_on: high\n")+
+		unless(extra, "enrich:", "enrich:\n  enabled: false\n")+extra)
+}
+
+// unless supplies a default YAML block only when the caller has not written
+// one. Two blocks with the same key is a duplicate-key parse error, and the
+// resulting usage failure looks nothing like the cause.
+func unless(extra, key, block string) string {
+	if strings.Contains(extra, key) {
+		return ""
+	}
+	return block
 }
 
 func (p *project) cfgPath() string { return filepath.Join(p.dir, "secday.yaml") }
@@ -510,5 +520,295 @@ notifiers:
 	}
 	if !strings.Contains(errOut, "env:NAME") {
 		t.Fatalf("the error does not offer the alternative: %q", errOut)
+	}
+}
+
+// --- enrichment -----------------------------------------------------------
+
+const stubKEV = `{"vulnerabilities":[{"cveID":"CVE-2021-44228"}]}`
+
+const stubEPSS = "cve,epss,percentile\nCVE-2021-44228,0.97540,0.99960\n"
+
+// A dependency finding whose rule id is a CVE should be re-ranked by the
+// feeds, and the reason should be stated rather than left as a number.
+func TestEnrichmentRaisesPriorityAndExplainsWhy(t *testing.T) {
+	feeds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "kev") {
+			fmt.Fprint(w, stubKEV)
+			return
+		}
+		fmt.Fprint(w, stubEPSS)
+	}))
+	t.Cleanup(feeds.Close)
+
+	p := &project{dir: t.TempDir()}
+	write(t, filepath.Join(p.dir, "findings.json"), `[
+  {"RuleID":"CVE-2021-44228","Description":"Log4Shell","Ecosystem":"maven","Package":"log4j-core","File":"pom.xml","StartLine":40,"Match":"log4j-core 2.14.1"}
+]`)
+	write(t, filepath.Join(p.dir, "deps.yaml"), `
+id: deps
+command: cat
+args: ["{{.Ref}}/findings.json"]
+format: json
+class: dependency
+kinds: [repo]
+tier: 0
+default_severity: high
+mapping:
+  rule_id: RuleID
+  title: Description
+  ecosystem: Ecosystem
+  package: Package
+  file: File
+  line: StartLine
+  match: Match
+`)
+	write(t, filepath.Join(p.dir, "secday.yaml"), `
+version: 1
+targets:
+  - id: repo:demo
+    kind: repo
+    ref: .
+scanners:
+  - deps.yaml
+gate:
+  fail_on: high
+baseline: .secday/baseline.json
+waivers: .secday/waivers.yaml
+enrich:
+  cache_dir: .secday/cache
+  kev_url: `+feeds.URL+`/kev.json
+  epss_url: `+feeds.URL+`/epss.csv
+`)
+
+	code, out, _ := p.run("-verbose")
+	if code != 1 {
+		t.Fatalf("exit = %d\n%s", code, out)
+	}
+	if !strings.Contains(out, "CISA KEV") {
+		t.Fatalf("the kev boost was not applied or not explained:\n%s", out)
+	}
+	if !strings.Contains(out, "EPSS") {
+		t.Fatalf("the epss score was not applied:\n%s", out)
+	}
+	// 50 for high, +25 kev, +15 for an epss near 1.
+	if !strings.Contains(out, "[ 90]") {
+		t.Fatalf("priority was not raised to 90:\n%s", out)
+	}
+}
+
+// A feed being unreachable must not stop a scan, and must not be hidden.
+func TestUnreachableFeedsDegradeVisibly(t *testing.T) {
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	dead.Close()
+
+	p := newProject(t)
+	p.config(t, `
+enrich:
+  cache_dir: .secday/cache
+  kev_url: `+dead.URL+`/kev.json
+  epss_url: `+dead.URL+`/epss.csv
+`)
+
+	code, out, _ := p.run()
+	if code != 1 {
+		t.Fatalf("exit = %d — an unreachable feed stopped the scan\n%s", code, out)
+	}
+	if !strings.Contains(out, "LESS INFORMATION") {
+		t.Fatalf("the degradation was hidden:\n%s", out)
+	}
+	if !strings.Contains(out, "BLOCKING") {
+		t.Fatalf("findings were lost when the feeds failed:\n%s", out)
+	}
+}
+
+// Air-gapped runners must never reach out.
+func TestOfflineFlagMakesNoRequests(t *testing.T) {
+	var hits int
+	feeds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+	}))
+	t.Cleanup(feeds.Close)
+
+	p := newProject(t)
+	p.config(t, `
+enrich:
+  cache_dir: .secday/cache
+  kev_url: `+feeds.URL+`/kev.json
+  epss_url: `+feeds.URL+`/epss.csv
+`)
+
+	p.run("-offline")
+	if hits != 0 {
+		t.Fatalf("made %d requests despite -offline", hits)
+	}
+}
+
+// --- the dead man's switch ------------------------------------------------
+
+// seedState writes state as though the target were last scanned successfully
+// some time ago.
+func seedState(t *testing.T, p *project, targetID string, ago time.Duration) {
+	t.Helper()
+	last := time.Now().UTC().Add(-ago).Format(time.RFC3339Nano)
+	write(t, filepath.Join(p.dir, ".secday", "state.json"), `{
+  "version": 1,
+  "targets": {
+    "`+targetID+`": {"id": "`+targetID+`", "last_success": "`+last+`", "last_attempt": "`+last+`"}
+  }
+}`)
+}
+
+func TestScanRecordsStateForEachTarget(t *testing.T) {
+	p := newProject(t)
+	p.run()
+
+	raw, err := os.ReadFile(filepath.Join(p.dir, ".secday", "state.json"))
+	if err != nil {
+		t.Fatalf("no state was written: %v", err)
+	}
+	var st struct {
+		Targets map[string]struct {
+			LastSuccess string `json:"last_success"`
+		} `json:"targets"`
+	}
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Targets["repo:demo"].LastSuccess == "" {
+		t.Fatalf("no successful scan recorded: %s", raw)
+	}
+}
+
+// A scanner that has been failing produces no findings, and no findings is
+// what a healthy estate also produces.
+func TestFailedScanIsNotRecordedAsSuccess(t *testing.T) {
+	p := newProject(t)
+	p.scanner(t, "secrets.yaml", "sh", `["-c", "exit 3"]`)
+	p.run()
+
+	raw, _ := os.ReadFile(filepath.Join(p.dir, ".secday", "state.json"))
+	var st struct {
+		Targets map[string]struct {
+			LastSuccess string `json:"last_success"`
+			LastError   string `json:"last_error"`
+		} `json:"targets"`
+	}
+	json.Unmarshal(raw, &st)
+
+	if st.Targets["repo:demo"].LastSuccess != "" {
+		t.Fatalf("a failed scan was recorded as a success: %s", raw)
+	}
+	if st.Targets["repo:demo"].LastError == "" {
+		t.Fatalf("the failure reason was discarded: %s", raw)
+	}
+}
+
+func TestStaleTargetIsReported(t *testing.T) {
+	p := newProject(t)
+	p.config(t, "\nstale_after: 24h\n")
+	seedState(t, p, "repo:demo", 72*time.Hour)
+
+	_, out, _ := p.run()
+	if !strings.Contains(out, "TARGETS THAT STOPPED REPORTING") {
+		t.Fatalf("staleness was not reported:\n%s", out)
+	}
+	if !strings.Contains(out, "Silence is not the same as safety") {
+		t.Fatalf("the report does not explain why this matters:\n%s", out)
+	}
+}
+
+// Checking after the run would clear every target the check exists to catch.
+func TestStalenessIsJudgedBeforeTheRunUpdatesState(t *testing.T) {
+	p := newProject(t)
+	p.config(t, "\nstale_after: 24h\n")
+	seedState(t, p, "repo:demo", 72*time.Hour)
+
+	_, out, _ := p.run()
+	if !strings.Contains(out, "TARGETS THAT STOPPED REPORTING") {
+		t.Fatalf("the run cleared the staleness it was meant to report:\n%s", out)
+	}
+	// And the run does refresh the record, so the next one is quiet.
+	_, out2, _ := p.run()
+	if strings.Contains(out2, "TARGETS THAT STOPPED REPORTING") {
+		t.Fatalf("staleness persisted after a successful scan:\n%s", out2)
+	}
+}
+
+func TestFailOnStaleExitsTwo(t *testing.T) {
+	p := newProject(t)
+	// Nothing for the gate to block on, so only staleness can fail this.
+	write(t, filepath.Join(p.dir, "findings.json"), `[]`)
+	p.config(t, "\nstale_after: 24h\ngate:\n  fail_on_stale: true\n")
+	seedState(t, p, "repo:demo", 72*time.Hour)
+
+	code, out, _ := p.run()
+	if code != 2 {
+		t.Fatalf("exit = %d, want 2 — a target that stopped reporting means we could not look\n%s", code, out)
+	}
+}
+
+func TestStaleIsAdvisoryByDefault(t *testing.T) {
+	p := newProject(t)
+	write(t, filepath.Join(p.dir, "findings.json"), `[]`)
+	p.config(t, "\nstale_after: 24h\n")
+	seedState(t, p, "repo:demo", 72*time.Hour)
+
+	code, out, _ := p.run()
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 without fail_on_stale\n%s", code, out)
+	}
+	if !strings.Contains(out, "TARGETS THAT STOPPED REPORTING") {
+		t.Fatal("staleness was neither reported nor failed")
+	}
+}
+
+func TestZeroStaleAfterDisablesTheCheck(t *testing.T) {
+	p := newProject(t)
+	seedState(t, p, "repo:demo", 10000*time.Hour)
+
+	_, out, _ := p.run()
+	if strings.Contains(out, "TARGETS THAT STOPPED REPORTING") {
+		t.Fatalf("the check ran with no threshold configured:\n%s", out)
+	}
+}
+
+func TestStaleTargetIsNotified(t *testing.T) {
+	t.Setenv("SECDAY_TEST_TOKEN", "TEST-TOKEN-VALUE-123456")
+	p := newProject(t)
+	stub := newTelegramStub(t)
+	p.config(t, `
+stale_after: 24h
+notifiers:
+  - id: telegram
+    type: telegram
+    token: env:SECDAY_TEST_TOKEN
+    chat_id: "-100777"
+    api_base: `+stub.srv.URL+`
+`)
+	seedState(t, p, "repo:demo", 72*time.Hour)
+	p.run()
+
+	var found bool
+	for _, m := range stub.messages() {
+		text, _ := m["text"].(string)
+		if strings.Contains(text, "stopped reporting") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no staleness notification was sent: %+v", stub.messages())
+	}
+}
+
+// A removed host must not be reported as stale forever.
+func TestRemovedTargetIsForgotten(t *testing.T) {
+	p := newProject(t)
+	seedState(t, p, "repo:gone", 72*time.Hour)
+	p.run()
+
+	raw, _ := os.ReadFile(filepath.Join(p.dir, ".secday", "state.json"))
+	if strings.Contains(string(raw), "repo:gone") {
+		t.Fatalf("a target no longer configured was kept in state: %s", raw)
 	}
 }
