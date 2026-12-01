@@ -3,12 +3,14 @@
 A security control plane for people who have a handful of servers and repos,
 not a security team.
 
-> **Status: pre-alpha.** No releases and no published binaries yet, but v0.1 is
-> feature complete: `secday scan` scans, remembers what it found, ranks by real
-> exploitation evidence, tells Telegram, and fails only on what a change
-> introduced. The server, the web UI, and triage buttons are v0.2. Build from
-> source if you want to try it; it has not been through a release or anyone
-> else's infrastructure yet.
+> **Status: pre-alpha.** No releases and no published binaries yet, and it has
+> not run against anyone's real infrastructure for longer than an afternoon.
+>
+> v0.1 and v0.2 are feature complete. `secday scan` scans, remembers what it
+> found, ranks by real exploitation evidence, and fails only on what a change
+> introduced. `secday serve` adds scheduled scans, a dashboard, and triage
+> buttons in Telegram. Build from source if you want to try it — but it has
+> had no release, no outside users, and no week in production.
 
 ## The problem
 
@@ -81,7 +83,7 @@ Stated plainly so nobody is disappointed later:
 | Milestone | Scope | Status |
 |---|---|---|
 | v0.1 | Secret and dependency scanning, finding lifecycle, CI gate with baseline diff, Telegram | **feature complete** — needs real-world use, a release, and documentation |
-| v0.2 | Server, inventory, TLS, DNS, ports, headers | not started |
+| v0.2 | Server, store, scheduler, kill switch, TLS/DNS/HTTP/port checks, dashboard, Telegram triage | **feature complete** |
 | v0.3 | Containers, IaC, agentless host audit, backups | not started |
 | v0.4 | On-demand pentest | not started |
 | v0.5 | Asset graph, attack paths, canary tokens | not started |
