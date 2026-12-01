@@ -88,6 +88,38 @@ func TestSecretValueNeverAppearsInIdentity(t *testing.T) {
 	}
 }
 
+// Line numbers move on every edit above them; a symbol survives until the code
+// is genuinely restructured.
+func TestCodeFingerprintExcludesPosition(t *testing.T) {
+	a := CodeIdentity("repo:api", "sqli", "internal/store/user.go", "store.UserByID")
+	b := CodeIdentity("repo:api", "sqli", "./internal/store/user.go", "store.UserByID")
+	if a.Fingerprint() != b.Fingerprint() {
+		t.Fatal("path normalisation failed for code findings")
+	}
+
+	// A different function is a different finding.
+	c := CodeIdentity("repo:api", "sqli", "internal/store/user.go", "store.UserByEmail")
+	if a.Fingerprint() == c.Fingerprint() {
+		t.Fatal("two symbols collapsed into one finding")
+	}
+
+	// A different rule in the same place is a different finding.
+	d := CodeIdentity("repo:api", "xss", "internal/store/user.go", "store.UserByID")
+	if a.Fingerprint() == d.Fingerprint() {
+		t.Fatal("two rules collapsed into one finding")
+	}
+}
+
+// Stated consequence of excluding the line: a tool that reports no symbol
+// merges every occurrence of a rule within a file.
+func TestCodeFingerprintWithoutASymbolMergesWithinAFile(t *testing.T) {
+	a := CodeIdentity("repo:api", "sqli", "internal/store/user.go", "")
+	b := CodeIdentity("repo:api", "sqli", "internal/store/user.go", "")
+	if a.Fingerprint() != b.Fingerprint() {
+		t.Fatal("symbol-less code findings in one file should be one finding")
+	}
+}
+
 func TestNormaliseWebPath(t *testing.T) {
 	cases := map[string]string{
 		"/user/123/profile":                         "/user/{id}/profile",

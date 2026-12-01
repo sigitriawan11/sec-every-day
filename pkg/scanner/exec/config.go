@@ -67,6 +67,9 @@ type Mapping struct {
 
 	// Resource is the address of a declared resource, for IaC findings.
 	Resource string `yaml:"resource"`
+	// Symbol is the enclosing function or class, for code findings. It keeps
+	// identity stable when lines move.
+	Symbol string `yaml:"symbol"`
 	// URL and Param locate a web finding.
 	URL   string `yaml:"url"`
 	Param string `yaml:"param"`

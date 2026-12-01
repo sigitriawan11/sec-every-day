@@ -174,6 +174,7 @@ type result struct {
 	Ecosystem string
 	Package   string
 	Resource  string
+	Symbol    string
 	URL       string
 	Param     string
 }
@@ -209,6 +210,9 @@ func (s *Scanner) toFinding(t plugin.Target, r result) (finding.Raw, error) {
 
 	case finding.ClassIaC:
 		id = finding.IaCIdentity(t.ID, r.RuleID, r.File, r.Resource)
+
+	case finding.ClassCode:
+		id = finding.CodeIdentity(t.ID, r.RuleID, r.File, r.Symbol)
 
 	default:
 		return finding.Raw{}, fmt.Errorf("exec: %s: unhandled class %q", s.cfg.ID, s.cfg.Class)

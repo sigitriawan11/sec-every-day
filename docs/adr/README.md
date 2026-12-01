@@ -8,8 +8,16 @@ else.
 
 | # | Title | Status |
 |---|---|---|
-| [0001](0001-finding-model.md) | Finding identity, lifecycle, and deduplication | Accepted |
+| [0001](0001-finding-model.md) | Finding identity, lifecycle, and deduplication | Accepted (amended) |
 | [0002](0002-plugin-interfaces.md) | Plugin interfaces: Scanner, Notifier, Target | Accepted |
+
+## Amending one
+
+A decision that holds but needs extending gains a dated amendment section in
+place, rather than a new record: the reasoning stays in one document, and the
+amendment says what prompted it. A decision that is *reversed* gets a new ADR
+that supersedes the old one, which keeps the original reasoning readable
+instead of rewriting history.
 
 ## When to write one
 

@@ -1,0 +1,34 @@
+# semgrep — static analysis of application source.
+#
+# This is the config that could not be written correctly before `code` existed
+# as a finding class: an injection flaw in application code is neither a
+# dependency nor a misconfiguration, and forcing it into `iac` made the class
+# meaningless.
+
+id: semgrep
+command: semgrep
+args:
+  - scan
+  - --config=auto
+  - --sarif
+  - --quiet
+  - "{{.Ref}}"
+
+format: sarif
+class: code
+kinds: [repo]
+tier: 0
+needs_net: true
+
+timeout: 10m
+default_severity: medium
+
+# semgrep exits 1 when a rule matches.
+success_exit_codes: [0, 1]
+
+# SARIF caps at "error". Semgrep's own ERROR severity covers injection and
+# authentication flaws, which belong above high.
+severity:
+  error: critical
+  warning: high
+  note: low

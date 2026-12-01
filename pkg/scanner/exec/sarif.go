@@ -115,10 +115,15 @@ func parseSARIF(out []byte, cfg Config) ([]result, error) {
 				}
 				res.Match = loc.PhysicalLocation.Region.Snippet.Text
 				if len(loc.LogicalLocations) > 0 {
-					res.Resource = firstNonEmpty(
+					// SARIF's logical location is a resource address for IaC
+					// tools and an enclosing symbol for code scanners. Both
+					// identity constructors want it, so fill both.
+					name := firstNonEmpty(
 						loc.LogicalLocations[0].FullyQualifiedName,
 						loc.LogicalLocations[0].Name,
 					)
+					res.Resource = name
+					res.Symbol = name
 				}
 			}
 			results = append(results, res)

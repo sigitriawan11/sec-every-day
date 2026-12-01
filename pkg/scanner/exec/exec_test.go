@@ -103,7 +103,7 @@ func TestJSONNumbersRenderAsIntegers(t *testing.T) {
 func TestSARIFParsing(t *testing.T) {
 	cfg := Config{
 		ID: "semgrep", Command: "cat", Args: []string{"testdata/semgrep.sarif"},
-		Format: FormatSARIF, Class: finding.ClassIaC,
+		Format: FormatSARIF, Class: finding.ClassCode,
 		Kinds: []plugin.TargetKind{plugin.TargetRepo}, Tier: plugin.TierPassive,
 	}
 	got := scan(t, cfg, repoTarget())
@@ -121,6 +121,14 @@ func TestSARIFParsing(t *testing.T) {
 	if !strings.Contains(got[0].Fix, "parameterised") {
 		t.Fatalf("rule help was not carried into the fix: %q", got[0].Fix)
 	}
+	// The SARIF logical location must reach identity, or two findings of the
+	// same rule in one file would merge.
+	if got[0].Identity.Qualifier != "store.UserByID" {
+		t.Fatalf("symbol = %q, want the SARIF logical location", got[0].Identity.Qualifier)
+	}
+	if got[0].Identity.Fingerprint() == got[1].Identity.Fingerprint() {
+		t.Fatal("two different rules in one file produced one fingerprint")
+	}
 }
 
 // SARIF's most severe level is "error"; a tool that means critical must be
@@ -128,7 +136,7 @@ func TestSARIFParsing(t *testing.T) {
 func TestSARIFSeverityCanBeOverridden(t *testing.T) {
 	cfg := Config{
 		ID: "semgrep", Command: "cat", Args: []string{"testdata/semgrep.sarif"},
-		Format: FormatSARIF, Class: finding.ClassIaC,
+		Format: FormatSARIF, Class: finding.ClassCode,
 		Kinds: []plugin.TargetKind{plugin.TargetRepo}, Tier: plugin.TierPassive,
 		Severity: map[string]finding.Severity{"error": finding.SeverityCritical},
 	}

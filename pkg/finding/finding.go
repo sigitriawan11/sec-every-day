@@ -30,12 +30,13 @@ const (
 	ClassHost       Class = "host"
 	ClassWeb        Class = "web"
 	ClassIaC        Class = "iac"
+	ClassCode       Class = "code"
 )
 
 // Valid reports whether c is a known class.
 func (c Class) Valid() bool {
 	switch c {
-	case ClassSecret, ClassDependency, ClassContainer, ClassHost, ClassWeb, ClassIaC:
+	case ClassSecret, ClassDependency, ClassContainer, ClassHost, ClassWeb, ClassIaC, ClassCode:
 		return true
 	}
 	return false

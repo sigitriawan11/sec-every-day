@@ -131,6 +131,31 @@ func WebIdentity(targetID, ruleID, rawPath, param string) Identity {
 	}
 }
 
+// CodeIdentity identifies a static-analysis finding in application source.
+//
+// The symbol — a function or class name, where the tool reports one — is part
+// of the identity, and the line number is not. Line numbers move on every edit
+// above them; a symbol survives until the code is genuinely restructured.
+//
+// The consequence, stated plainly: two occurrences of the same rule inside the
+// same function collapse into one finding. That is the intended trade. One bad
+// pattern in one function is one thing for a person to go and fix, and the
+// alternative — including the line, or hashing the snippet — makes every
+// reformat look like a fresh problem, which is exactly how a gate earns its
+// first continue-on-error.
+//
+// Tools that report no symbol fall back to rule plus file, which merges more
+// aggressively. Prefer a tool that emits logical locations.
+func CodeIdentity(targetID, ruleID, filePath, symbol string) Identity {
+	return Identity{
+		Class:     ClassCode,
+		RuleID:    strings.TrimSpace(ruleID),
+		TargetID:  targetID,
+		Locator:   normalisePath(filePath),
+		Qualifier: strings.TrimSpace(symbol),
+	}
+}
+
 // IaCIdentity identifies a misconfiguration in a declarative manifest. The
 // resource address is stable under reordering; the line number is not, so it
 // is excluded.

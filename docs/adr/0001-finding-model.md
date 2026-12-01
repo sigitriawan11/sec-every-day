@@ -1,6 +1,6 @@
 # ADR-0001: Finding identity, lifecycle, and deduplication
 
-- **Status**: Accepted
+- **Status**: Accepted, amended 2026-12-01 (Amendment 1)
 - **Date**: 2026-12-01
 - **Supersedes**: none
 
@@ -83,6 +83,7 @@ The exclusions matter more than the inclusions.
 | `host` | check id + host id | observed value, timestamp | The check either passes or it does not. |
 | `web` | normalised path (`/user/123` → `/user/{id}`) | query values, scheme, default ports | Path parameters are not distinct findings. |
 | `iac` | file path + resource address | line number | Resource address is stable under reordering; line numbers are not. |
+| `code` | file path + enclosing symbol | line number, snippet | Added by Amendment 1 below. |
 
 Path normalisation for the `web` class is the one piece of real logic here:
 numeric and UUID-shaped segments collapse to placeholders, otherwise a scan of
@@ -215,6 +216,44 @@ change in a pull request.
 | Hash the complete finding content | Every cosmetic change in scanner output — a reworded title, a new field — creates a phantom "new" finding. |
 | Three keys: fingerprint, dedup key, group key | Deduplication is not a separate concern. One correctly-scoped fingerprint does the job, and three keys means three chances to get it wrong. |
 | Let adapters compute fingerprints | Guarantees that no two scanners ever agree on the same issue. |
+
+## Amendment 1 — the `code` class (2026-12-01)
+
+Found while writing the `exec` adapter, which is the right time to find it.
+
+The six original classes had nowhere to put a static-analysis finding. Semgrep
+reports SQL injection in application code: that is not a vulnerable dependency,
+not a leaked credential, and not a misconfigured manifest. Forcing it into
+`iac` — which the first adapter test did — makes that class mean nothing, and a
+class that means nothing cannot be used to route, filter, or prioritise.
+
+So `code` is added, with this fingerprint rule:
+
+| Class | `Locator` | `Qualifier` | Excluded |
+|---|---|---|---|
+| `code` | normalised file path | enclosing symbol | line number, snippet text |
+
+The symbol is the function or class the tool reports, through SARIF's
+`logicalLocations`. The line number is excluded for the usual reason: it moves
+on every edit above it, and identity that moves produces phantom findings in
+the CI gate.
+
+**The trade, stated plainly.** Two occurrences of the same rule inside the same
+function collapse into one finding. That is intended — one bad pattern in one
+function is one thing for a person to go and fix — but it is a real loss of
+granularity and should be known rather than discovered. The alternatives were
+worse: including the line makes every reformat look like a fresh problem, and
+hashing the snippet means any edit to the surrounding code resurfaces a finding
+that was already triaged.
+
+A tool that reports no symbol falls back to rule plus file, which merges more
+aggressively still. Configs should prefer tools that emit logical locations,
+and `configs/scanners/semgrep.yaml` does.
+
+**Why now rather than at v0.3**, where the roadmap places SAST: the cost of
+adding a class is near zero today — nothing is stored, no third-party adapter
+exists — and it rises with every one of those. Deferring would have meant
+shipping an adapter whose own example config was wrong.
 
 ## Implementation notes
 

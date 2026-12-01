@@ -58,6 +58,7 @@ func parseJSON(out []byte, cfg Config) ([]result, error) {
 			Ecosystem: str(obj, m.Ecosystem),
 			Package:   str(obj, m.Package),
 			Resource:  str(obj, m.Resource),
+			Symbol:    str(obj, m.Symbol),
 			URL:       str(obj, m.URL),
 			Param:     str(obj, m.Param),
 		})
