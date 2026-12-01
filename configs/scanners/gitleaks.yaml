@@ -1,0 +1,35 @@
+# gitleaks — secrets committed to a repository, including its history.
+#
+# A secret removed in a later commit is still a leaked secret, which is why
+# the scan covers history rather than the working tree.
+
+id: gitleaks
+command: gitleaks
+args:
+  - detect
+  - --source={{.Ref}}
+  - --report-format=json
+  - --report-path=/dev/stdout
+  - --no-banner
+
+format: json
+class: secret
+kinds: [repo]
+tier: 0
+
+# gitleaks exits 1 when it finds something. That is a successful scan, not a
+# failure — and getting this wrong would turn every dirty repository into a
+# reported outage.
+success_exit_codes: [0, 1]
+
+default_severity: high
+
+mapping:
+  rule_id: RuleID
+  title: Description
+  file: File
+  line: StartLine
+  match: Match
+  # The credential itself. It is hashed on arrival and never stored, emitted,
+  # or sent to a notifier.
+  secret: Secret

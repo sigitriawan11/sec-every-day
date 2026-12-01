@@ -1,0 +1,29 @@
+# trivy — vulnerable packages inside a container image.
+#
+# SARIF is used rather than trivy's native JSON because the native shape nests
+# vulnerabilities inside per-target result objects, and a flat field mapping
+# cannot express that. This is the case SARIF support exists for.
+
+id: trivy-image
+command: trivy
+args:
+  - image
+  - --format=sarif
+  - --quiet
+  - "{{.Ref}}"
+
+format: sarif
+class: container
+kinds: [image]
+tier: 0
+needs_net: true
+
+timeout: 10m
+default_severity: medium
+
+# SARIF's most severe level is "error", which would otherwise cap a critical
+# CVE at high.
+severity:
+  error: critical
+  warning: high
+  note: medium

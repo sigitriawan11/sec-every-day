@@ -1,0 +1,20 @@
+[
+  {
+    "RuleID": "aws-access-token",
+    "Description": "AWS Access Key",
+    "File": "config/app.yaml",
+    "StartLine": 12,
+    "Secret": "AKIAIOSFODNN7EXAMPLE",
+    "Match": "aws_key: AKIAIOSFODNN7EXAMPLE",
+    "Entropy": 3.4
+  },
+  {
+    "RuleID": "generic-api-key",
+    "Description": "Generic API Key",
+    "File": "src/client.go",
+    "StartLine": 44,
+    "Secret": "sk_live_51H8xQxFakeFixtureValue",
+    "Match": "apiKey := \"sk_live_51H8xQxFakeFixtureValue\"",
+    "Entropy": 4.1
+  }
+]

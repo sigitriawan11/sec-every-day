@@ -1,0 +1,27 @@
+# Configuration for scanning THIS repository with gitleaks in CI.
+#
+# It is not shipped to users and it is not the tool's own ruleset — it exists
+# because a project that scans for secrets necessarily contains strings that
+# look like secrets: test fixtures, and the canary values the adapter
+# conformance suite searches output for.
+#
+# The allowlist is scoped to specific paths rather than to the pattern, so a
+# real credential committed anywhere else is still caught.
+
+title = "sec-every-day"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = """
+Published documentation examples used as test fixtures and as conformance
+canaries. AKIAIOSFODNN7EXAMPLE is AWS's own example key from their public
+documentation, not a credential. These paths contain no real secrets.
+"""
+paths = [
+  '''pkg/plugin/conformance/.*\.go''',
+  '''pkg/scanner/exec/testdata/.*''',
+  '''pkg/scanner/exec/.*_test\.go''',
+  '''pkg/finding/.*_test\.go''',
+]

@@ -1,0 +1,21 @@
+# checkov — misconfiguration in declarative infrastructure.
+#
+# Catches the shapes that cause most cloud incidents: storage open to the
+# world, security groups allowing 0.0.0.0/0, volumes without encryption.
+
+id: checkov
+command: checkov
+args:
+  - --directory={{.Ref}}
+  - --output=sarif
+  - --output-file-path=console
+  - --compact
+
+format: sarif
+class: iac
+kinds: [manifest, repo]
+tier: 0
+
+# checkov exits 1 when a check fails.
+success_exit_codes: [0, 1]
+default_severity: medium

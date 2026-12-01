@@ -72,7 +72,7 @@ jobs:
           curl -fsSL -o gitleaks.tar.gz \
             "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
           tar -xzf gitleaks.tar.gz gitleaks
-          ./gitleaks detect --source . --redact --verbose --exit-code 1
+          ./gitleaks detect --source . --config .gitleaks.toml --redact --verbose --exit-code 1
 
   deps:
     name: dependency scan
