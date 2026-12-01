@@ -86,9 +86,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A newer toolchain than go.mod declares, on purpose: osv-scanner v2
+      # requires Go 1.27 to build, and a scanner's requirement is not this
+      # project's. The build job above still proves the declared floor works.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version: stable
 
       - name: osv-scanner
         run: |
