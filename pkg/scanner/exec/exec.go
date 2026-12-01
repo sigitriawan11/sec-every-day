@@ -232,8 +232,19 @@ func (s *Scanner) toFinding(t plugin.Target, r result) (finding.Raw, error) {
 		title = r.RuleID
 	}
 
+	// GroupKey carries the tool's own rule, which is not always the
+	// identity's. Secret identities use a constant rule id so that one
+	// credential reported by two rules deduplicates into one finding. Left
+	// alone, the group key would inherit that constant and every leaked
+	// credential would group into a single notification reading "secret".
+	group := r.RuleID
+	if group == "" {
+		group = id.RuleID
+	}
+
 	return finding.Raw{
 		Identity: id,
+		GroupKey: group,
 		Title:    truncate(title, 300),
 		Severity: r.Severity,
 		Evidence: finding.NewEvidence("output", truncate(evidence, 4000)),

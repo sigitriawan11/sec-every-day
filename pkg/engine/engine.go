@@ -1,0 +1,192 @@
+// Package engine runs the registered scanners over the configured targets and
+// assembles the result.
+//
+// It owns two things adapters must not: how much work runs at once, and what
+// happens when a scanner fails.
+package engine
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/sigitriawan11/sec-every-day/pkg/finding"
+	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
+)
+
+// Engine runs scans.
+type Engine struct {
+	reg *plugin.Registry
+	// Concurrency bounds simultaneous scans.
+	//
+	// The ceiling is low on purpose. These scanners reach out to hosts and
+	// registries, and a monitoring tool that saturates the systems it watches
+	// is an outage with good intentions.
+	Concurrency int
+}
+
+// New returns an engine with a conservative default concurrency.
+func New(reg *plugin.Registry) *Engine {
+	n := runtime.NumCPU()
+	if n > 4 {
+		n = 4
+	}
+	if n < 1 {
+		n = 1
+	}
+	return &Engine{reg: reg, Concurrency: n}
+}
+
+// Result is everything one run produced.
+type Result struct {
+	// Findings are deduplicated across scanners: two tools reporting the same
+	// issue in the same place arrive as one finding with two sources.
+	Findings []finding.Finding
+	// Outcomes records one entry per scanner per target, including the ones
+	// that failed. A run with no findings and three failed scans is not a
+	// clean run, and the caller needs both halves to tell the difference.
+	Outcomes []finding.ScanOutcome
+}
+
+// Failed reports whether any scan did not complete.
+func (r Result) Failed() bool {
+	for _, o := range r.Outcomes {
+		if !o.OK {
+			return true
+		}
+	}
+	return false
+}
+
+type job struct {
+	target  plugin.Target
+	scanner plugin.Scanner
+}
+
+// Run scans every target with every scanner that applies to it.
+//
+// A scanner failing on one target never aborts the run: the other targets
+// still get scanned, and the failure is recorded so the gate can refuse to
+// call the result clean.
+func (e *Engine) Run(ctx context.Context, targets []plugin.Target, now time.Time) Result {
+	var jobs []job
+	for _, t := range targets {
+		for _, s := range e.reg.ScannersFor(t) {
+			jobs = append(jobs, job{target: t, scanner: s})
+		}
+	}
+
+	conc := e.Concurrency
+	if conc < 1 {
+		conc = 1
+	}
+
+	var (
+		mu       sync.Mutex
+		merged   = map[string]*finding.Finding{}
+		outcomes []finding.ScanOutcome
+		wg       sync.WaitGroup
+		sem      = make(chan struct{}, conc)
+	)
+
+	for _, j := range jobs {
+		wg.Add(1)
+		go func(j job) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			var raws []finding.Raw
+			err := j.scanner.Scan(ctx, j.target, func(r finding.Raw) error {
+				raws = append(raws, r)
+				return nil
+			})
+
+			out := finding.ScanOutcome{
+				TargetID: j.target.ID,
+				Scanner:  j.scanner.Meta().ID,
+				OK:       err == nil,
+			}
+			if err != nil {
+				out.Err = err.Error()
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			outcomes = append(outcomes, out)
+			if err != nil {
+				// Nothing a failed scan emitted is trustworthy, so none of it
+				// is kept. A partial result read as complete is how a target
+				// gets reported clean while half of it was never examined.
+				return
+			}
+			for _, r := range raws {
+				e.absorb(merged, r, j.target, now)
+			}
+		}(j)
+	}
+	wg.Wait()
+
+	res := Result{Outcomes: outcomes}
+	for _, f := range merged {
+		res.Findings = append(res.Findings, *f)
+	}
+	sort.Slice(res.Findings, func(i, j int) bool {
+		// Highest priority first, then a stable tiebreak so two runs print in
+		// the same order.
+		if res.Findings[i].Priority != res.Findings[j].Priority {
+			return res.Findings[i].Priority > res.Findings[j].Priority
+		}
+		return res.Findings[i].Fingerprint < res.Findings[j].Fingerprint
+	})
+	sort.Slice(res.Outcomes, func(i, j int) bool {
+		if res.Outcomes[i].TargetID != res.Outcomes[j].TargetID {
+			return res.Outcomes[i].TargetID < res.Outcomes[j].TargetID
+		}
+		return res.Outcomes[i].Scanner < res.Outcomes[j].Scanner
+	})
+	return res
+}
+
+// absorb folds one raw finding into the merged set, deduplicating by
+// fingerprint and assigning priority from the target's properties.
+func (e *Engine) absorb(merged map[string]*finding.Finding, r finding.Raw, t plugin.Target, now time.Time) {
+	fp := r.Identity.Fingerprint()
+	if existing, ok := merged[fp]; ok {
+		// Already reported by another scanner. Merge rather than duplicate.
+		_ = existing.Merge(r, now)
+		existing.ApplyPriority(priorityInputs(t))
+		return
+	}
+	f, err := finding.New(r, now)
+	if err != nil {
+		// An adapter that emits an invalid finding is a bug in the adapter,
+		// caught by the conformance suite. Dropping it here keeps one bad
+		// adapter from poisoning a whole run.
+		return
+	}
+	f.ApplyPriority(priorityInputs(t))
+	merged[fp] = &f
+}
+
+func priorityInputs(t plugin.Target) finding.PriorityInputs {
+	return finding.PriorityInputs{
+		Internet:    t.Internet,
+		Criticality: t.Criticality(),
+		// KEV and EPSS are enrichment feeds, wired in a later milestone.
+	}
+}
+
+// Describe renders a one-line summary of what ran.
+func (r Result) Describe() string {
+	var failed int
+	for _, o := range r.Outcomes {
+		if !o.OK {
+			failed++
+		}
+	}
+	return fmt.Sprintf("%d scan(s), %d failed, %d finding(s)", len(r.Outcomes), failed, len(r.Findings))
+}

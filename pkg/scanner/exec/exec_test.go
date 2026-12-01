@@ -285,3 +285,19 @@ func TestConformance(t *testing.T) {
 	}
 	conformance.RunScanner(t, s, []plugin.Target{repoTarget()})
 }
+
+func TestSecretFindingsGroupByTheToolRule(t *testing.T) {
+	got := scan(t, gitleaksConfig(), repoTarget())
+	if len(got) != 2 {
+		t.Fatalf("got %d findings", len(got))
+	}
+	if got[0].GroupKey == got[1].GroupKey {
+		t.Fatalf("two secret rules share group key %q", got[0].GroupKey)
+	}
+	if got[0].GroupKey != "aws-access-token" {
+		t.Fatalf("group key = %q, want the tool rule", got[0].GroupKey)
+	}
+	if got[0].Identity.RuleID != "secret" {
+		t.Fatalf("secret identity rule = %q, want the constant", got[0].Identity.RuleID)
+	}
+}

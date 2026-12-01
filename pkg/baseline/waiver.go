@@ -25,6 +25,12 @@ type Waiver struct {
 	Fingerprint string `yaml:"fingerprint,omitempty"`
 	// Rule waives a rule, optionally narrowed to one target. Useful before a
 	// fingerprint exists, such as waiving a CVE across a repository.
+	//
+	// It is matched against the tool's own rule as well as the identity's.
+	// Secret identities use a constant rule id so that one credential found by
+	// two rules deduplicates, which would otherwise make "rule: aws-access-token"
+	// silently match nothing — the single most confusing failure a waiver can
+	// have, because it looks correct and does nothing.
 	Rule   string `yaml:"rule,omitempty"`
 	Target string `yaml:"target,omitempty"`
 
@@ -64,7 +70,7 @@ func (w Waiver) Matches(f finding.Finding) bool {
 	if w.Fingerprint != "" {
 		return w.Fingerprint == f.Fingerprint
 	}
-	if w.Rule != f.RuleID {
+	if w.Rule != f.RuleID && w.Rule != f.GroupKey {
 		return false
 	}
 	return w.Target == "" || w.Target == f.TargetID

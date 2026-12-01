@@ -179,3 +179,36 @@ func TestMissingWaiverFileIsNotAnError(t *testing.T) {
 func okScans() []finding.ScanOutcome {
 	return []finding.ScanOutcome{{TargetID: "repo:api", OK: true}}
 }
+
+// Secret identities carry a constant rule id, so a waiver written against the
+// tool's rule would match nothing without this.
+func TestWaiverMatchesTheToolRuleForSecrets(t *testing.T) {
+	f, err := finding.New(finding.Raw{
+		Identity: finding.SecretIdentity("repo:api", "config/app.yaml", "EXAMPLEVALUE"),
+		Title:    "AWS key committed",
+		Severity: finding.SeverityCritical,
+		Evidence: finding.NewEvidence("output", "config/app.yaml:12 redacted"),
+		Source:   "gitleaks",
+		GroupKey: "aws-access-token",
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.RuleID != "secret" {
+		t.Fatalf("precondition: identity rule = %q", f.RuleID)
+	}
+
+	w := Waiver{
+		Rule:   "aws-access-token",
+		Reason: "rotated; history rewrite scheduled",
+		Until:  now.Add(24 * time.Hour),
+	}
+	res := Evaluate(Compare(Baseline{Version: Version}, []finding.Finding{f}), []Waiver{w}, okScans(), DefaultPolicy(), now)
+
+	if len(res.Waived) != 1 {
+		t.Fatal("a waiver written against the tool rule matched nothing")
+	}
+	if len(res.Blocking) != 0 {
+		t.Fatal("the waived finding still blocked")
+	}
+}

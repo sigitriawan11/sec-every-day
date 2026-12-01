@@ -3,11 +3,11 @@
 A security control plane for people who have a handful of servers and repos,
 not a security team.
 
-> **Status: pre-alpha. Nothing is released and nothing is installable yet.**
-> There is no working binary. What exists today is the plan
-> ([ROADMAP.md](ROADMAP.md)) and the decisions behind it
-> ([docs/adr](docs/adr)). If you are looking for something to run in
-> production right now, come back later or watch the repository.
+> **Status: pre-alpha.** There are no releases and no published binaries, but
+> `secday scan` now builds and runs: it scans, remembers what it found, and
+> fails only on what a change introduced. Telegram, the server, and every
+> scheduled check are still unwritten. Build it from source if you want to try
+> it; do not put it in anyone's critical path yet.
 
 ## The problem
 
@@ -79,7 +79,7 @@ Stated plainly so nobody is disappointed later:
 
 | Milestone | Scope | Status |
 |---|---|---|
-| v0.1 | Secret and dependency scanning, finding lifecycle, CI gate with baseline diff, Telegram | in progress — finding model, plugin contracts, and gate logic landed; no scanners or CLI yet |
+| v0.1 | Secret and dependency scanning, finding lifecycle, CI gate with baseline diff, Telegram | in progress — model, contracts, gate, exec adapter, and CLI landed; Telegram and enrichment feeds remain |
 | v0.2 | Server, inventory, TLS, DNS, ports, headers | not started |
 | v0.3 | Containers, IaC, agentless host audit, backups | not started |
 | v0.4 | On-demand pentest | not started |
@@ -89,6 +89,88 @@ Stated plainly so nobody is disappointed later:
 [ROADMAP.md](ROADMAP.md) has the reasoning, and Appendix A lists every planned
 capability with its target release — 161 of them, so that nothing gets quietly
 dropped.
+
+## Trying it
+
+Requires Go 1.24 or later, and whichever scanner you point it at.
+
+```sh
+git clone https://github.com/sigitriawan11/sec-every-day
+cd sec-every-day
+make build          # produces bin/secday
+```
+
+A project is described by one file. The paths inside it resolve against the
+file itself, so the same config behaves the same wherever it is run from:
+
+```yaml
+# secday.yaml
+version: 1
+
+targets:
+  - id: repo:payments-api
+    kind: repo
+    ref: .
+    internet: true
+    labels:
+      env: prod
+      team: payments
+      criticality: high
+
+scanners:
+  - configs/scanners/gitleaks.yaml
+
+gate:
+  fail_on: high
+
+baseline: .secday/baseline.json
+waivers: .secday/waivers.yaml
+```
+
+```sh
+secday scan                     # report and exit non-zero on new findings
+secday scan --verbose           # evidence, remediation, and why each priority
+secday scan --format json       # for piping somewhere else
+secday scan --update-baseline   # accept the current state as the baseline
+```
+
+Exit codes carry the verdict, and they are deliberately distinct:
+
+| Code | Meaning |
+|---|---|
+| 0 | no new findings above the threshold |
+| 1 | new findings above the threshold |
+| 2 | a scan did not complete — the result is **unknown**, not clean |
+
+The second and third are separate because they are different problems with
+different fixes, and conflating "we found something" with "we could not look"
+is how people learn to ignore both.
+
+### Adding a scanner without writing Go
+
+A scanner is a YAML file describing a command and how to read its output —
+SARIF, or any JSON located by dotted paths. The examples in
+[configs/scanners](configs/scanners) cover gitleaks, trivy, semgrep, and
+checkov, and are loaded and validated by a test so a broken one cannot ship.
+
+### Waivers
+
+An exception needs a reason and an expiry, and a file missing either fails to
+load rather than defaulting:
+
+```yaml
+# .secday/waivers.yaml
+version: 1
+waivers:
+  - rule: CVE-2024-1234
+    target: repo:payments-api
+    reason: no upstream patch; mitigated by a proxy rule
+    until: 2027-01-15T00:00:00Z
+    by: sigit
+```
+
+A lapsed waiver suppresses nothing and is reported. One that matches nothing is
+reported too, so dead exceptions can be deleted rather than accumulating.
 
 ## Decisions
 

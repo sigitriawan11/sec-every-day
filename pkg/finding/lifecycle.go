@@ -12,8 +12,12 @@ import "time"
 // advances on the strength of a scan that did not succeed.
 type ScanOutcome struct {
 	TargetID string
-	OK       bool
-	Err      string
+	// Scanner names which adapter produced this outcome. A report that can
+	// only say "the scan failed" leaves the operator guessing which of five
+	// tools to go and fix.
+	Scanner string
+	OK      bool
+	Err     string
 }
 
 // Transition is the result of applying one observation to a finding.

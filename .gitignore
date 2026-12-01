@@ -1,8 +1,12 @@
 # build output
+#
+# These are anchored with a leading slash on purpose. An unanchored "secday"
+# matches at every level and would silently exclude cmd/secday/ — the CLI
+# itself — from the repository.
 /bin/
 /dist/
-secday
-secday.exe
+/secday
+/secday.exe
 
 # local state
 *.db

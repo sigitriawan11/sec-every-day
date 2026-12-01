@@ -1,0 +1,169 @@
+// Package config loads the project file that says what to scan and how
+// strictly to judge it.
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/sigitriawan11/sec-every-day/pkg/baseline"
+	"github.com/sigitriawan11/sec-every-day/pkg/finding"
+	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
+	"gopkg.in/yaml.v3"
+)
+
+// Version is the project file format.
+const Version = 1
+
+// DefaultPath is looked for when none is given.
+const DefaultPath = "secday.yaml"
+
+// Target describes one thing to scan.
+type Target struct {
+	ID       string            `yaml:"id"`
+	Kind     plugin.TargetKind `yaml:"kind"`
+	Ref      string            `yaml:"ref"`
+	Labels   map[string]string `yaml:"labels"`
+	Internet bool              `yaml:"internet"`
+}
+
+// Gate is the policy applied to the result.
+type Gate struct {
+	FailOn      finding.Severity `yaml:"fail_on"`
+	MinPriority int              `yaml:"min_priority"`
+	// RequireScansSucceeded defaults to true and is a pointer so that an
+	// explicit `false` can be told apart from an omitted field. Turning this
+	// off lets a build pass because a check did not run, so it must be a
+	// deliberate act rather than a default anyone inherits.
+	RequireScansSucceeded *bool `yaml:"require_scans_succeeded"`
+}
+
+// Config is the whole project file.
+type Config struct {
+	Version int `yaml:"version"`
+
+	Targets  []Target `yaml:"targets"`
+	Scanners []string `yaml:"scanners"` // paths to scanner configs
+
+	Gate     Gate   `yaml:"gate"`
+	Baseline string `yaml:"baseline"`
+	Waivers  string `yaml:"waivers"`
+
+	// MaxTier caps scanner intrusiveness for the whole run. It defaults to 0
+	// (passive): anything that probes a live system must be switched on
+	// deliberately, never inherited from a default.
+	MaxTier plugin.Tier `yaml:"max_tier"`
+
+	// dir is the directory the file was loaded from; relative paths inside it
+	// resolve against this rather than the process working directory, so the
+	// same config behaves the same wherever it is run from.
+	dir string
+}
+
+// Dir returns the directory the config was loaded from.
+func (c Config) Dir() string { return c.dir }
+
+// Resolve turns a path from the config into one relative to the config file.
+func (c Config) Resolve(p string) string {
+	if p == "" || filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(c.dir, p)
+}
+
+// PluginTargets converts the configured targets to the plugin form.
+func (c Config) PluginTargets() []plugin.Target {
+	out := make([]plugin.Target, 0, len(c.Targets))
+	for _, t := range c.Targets {
+		out = append(out, plugin.Target{
+			ID:       t.ID,
+			Kind:     t.Kind,
+			Ref:      c.Resolve(t.Ref),
+			Labels:   t.Labels,
+			Internet: t.Internet,
+		})
+	}
+	return out
+}
+
+// Policy converts the gate section to a baseline.Policy.
+func (c Config) Policy() baseline.Policy {
+	p := baseline.DefaultPolicy()
+	if c.Gate.FailOn != "" {
+		p.FailOn = c.Gate.FailOn
+	}
+	p.MinPriority = c.Gate.MinPriority
+	if c.Gate.RequireScansSucceeded != nil {
+		p.RequireScansSucceeded = *c.Gate.RequireScansSucceeded
+	}
+	return p
+}
+
+// Validate fills defaults and rejects a config that cannot run.
+func (c *Config) Validate() error {
+	if c.Version != Version {
+		return fmt.Errorf("config: format v%d, this build reads v%d", c.Version, Version)
+	}
+	if len(c.Targets) == 0 {
+		return fmt.Errorf("config: no targets")
+	}
+	if len(c.Scanners) == 0 {
+		return fmt.Errorf("config: no scanners")
+	}
+
+	seen := map[string]bool{}
+	for i, t := range c.Targets {
+		if strings.TrimSpace(t.ID) == "" {
+			return fmt.Errorf("config: targets[%d]: id is required", i)
+		}
+		if seen[t.ID] {
+			// Duplicate ids would merge two different assets into one
+			// identity, silently hiding findings on the second.
+			return fmt.Errorf("config: duplicate target id %q", t.ID)
+		}
+		seen[t.ID] = true
+		if !t.Kind.Valid() {
+			return fmt.Errorf("config: targets[%d] (%s): unknown kind %q", i, t.ID, t.Kind)
+		}
+		if strings.TrimSpace(t.Ref) == "" {
+			return fmt.Errorf("config: targets[%d] (%s): ref is required", i, t.ID)
+		}
+	}
+
+	if c.Gate.FailOn != "" && !c.Gate.FailOn.Valid() {
+		return fmt.Errorf("config: gate.fail_on: unknown severity %q", c.Gate.FailOn)
+	}
+	if c.MaxTier >= plugin.TierPostExploitation {
+		return fmt.Errorf("config: max_tier %s is never permitted", c.MaxTier)
+	}
+	if c.Baseline == "" {
+		c.Baseline = ".secday/baseline.json"
+	}
+	if c.Waivers == "" {
+		c.Waivers = ".secday/waivers.yaml"
+	}
+	return nil
+}
+
+// Load reads and validates a project file.
+func Load(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	var c Config
+	if err := yaml.Unmarshal(data, &c); err != nil {
+		return Config{}, fmt.Errorf("config: parsing %s: %w", path, err)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	c.dir = filepath.Dir(abs)
+	if err := c.Validate(); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}

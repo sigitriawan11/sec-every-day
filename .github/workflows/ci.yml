@@ -52,6 +52,12 @@ jobs:
       - name: test
         run: go test -race -count=1 ./...
 
+      - name: build
+        run: go build -o bin/secday ./cmd/secday
+
+      - name: smoke
+        run: ./bin/secday version
+
   secrets:
     name: secret scan
     runs-on: ubuntu-latest
