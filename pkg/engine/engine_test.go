@@ -3,12 +3,14 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sigitriawan11/sec-every-day/pkg/finding"
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
+	"github.com/sigitriawan11/sec-every-day/pkg/snapshot"
 )
 
 var now = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
@@ -196,5 +198,123 @@ func TestDefaultConcurrencyIsBounded(t *testing.T) {
 	e := New(registry(t))
 	if e.Concurrency < 1 || e.Concurrency > 4 {
 		t.Fatalf("default concurrency = %d, want between 1 and 4", e.Concurrency)
+	}
+}
+
+// --- observers ------------------------------------------------------------
+
+type fakeObserver struct {
+	id    string
+	items []string
+	err   error
+}
+
+func (f fakeObserver) Meta() plugin.ScannerMeta {
+	return plugin.ScannerMeta{
+		ID: f.id, APIVersion: plugin.APIVersion,
+		Classes: []finding.Class{finding.ClassHost},
+		Kinds:   []plugin.TargetKind{plugin.TargetHost},
+		Tier:    plugin.TierPassive,
+	}
+}
+func (f fakeObserver) Supports(plugin.Target) bool { return true }
+
+func (f fakeObserver) Observe(context.Context, plugin.Target) ([]plugin.Observation, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return []plugin.Observation{{Kind: "ports", Items: f.items}}, nil
+}
+
+func (f fakeObserver) Changed(t plugin.Target, c plugin.Change) []finding.Raw {
+	return []finding.Raw{{
+		Identity: finding.HostIdentity(t.ID, "ports.changed"),
+		Title:    "Open ports changed",
+		Severity: finding.SeverityMedium,
+		Evidence: finding.NewEvidence("output", c.Describe()),
+		Source:   f.id,
+	}}
+}
+
+func observerEngine(t *testing.T, o plugin.Observer, store *snapshot.Store) *Engine {
+	t.Helper()
+	r, err := plugin.NewRegistry(plugin.TierPassive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RegisterObserver(o); err != nil {
+		t.Fatal(err)
+	}
+	e := New(r)
+	e.Snapshots = store
+	return e
+}
+
+func TestFirstObservationProducesNoFindings(t *testing.T) {
+	store := snapshot.New()
+	e := observerEngine(t, fakeObserver{id: "ports", items: []string{"22/tcp", "443/tcp"}}, &store)
+
+	res := e.Run(context.Background(), []plugin.Target{host("host:a")}, now)
+
+	if len(res.Findings) != 0 {
+		t.Fatalf("the first observation produced %d findings", len(res.Findings))
+	}
+	if len(res.Outcomes) != 1 || !res.Outcomes[0].OK {
+		t.Fatalf("outcome = %+v", res.Outcomes)
+	}
+	// And it must have been recorded, or nothing will ever be comparable.
+	if _, ok := store.Get("host:a", "ports"); !ok {
+		t.Fatal("the first observation was not recorded")
+	}
+}
+
+func TestChangeAfterAFirstObservationIsReported(t *testing.T) {
+	store := snapshot.New()
+
+	e1 := observerEngine(t, fakeObserver{id: "ports", items: []string{"22/tcp"}}, &store)
+	e1.Run(context.Background(), []plugin.Target{host("host:a")}, now)
+
+	e2 := observerEngine(t, fakeObserver{id: "ports", items: []string{"22/tcp", "6379/tcp"}}, &store)
+	res := e2.Run(context.Background(), []plugin.Target{host("host:a")}, now.Add(time.Hour))
+
+	if len(res.Findings) != 1 {
+		t.Fatalf("got %d findings, want 1", len(res.Findings))
+	}
+	if !strings.Contains(res.Findings[0].Evidence.Content, "6379/tcp") {
+		t.Fatalf("evidence does not name what appeared: %q", res.Findings[0].Evidence.Content)
+	}
+}
+
+// Writing a partial observation would make the next run report everything it
+// could not reach as having disappeared.
+func TestFailedObservationRecordsNothing(t *testing.T) {
+	store := snapshot.New()
+	store.Put("host:a", snapshot.Snapshot{Kind: "ports", TakenAt: now, Items: []string{"22/tcp", "443/tcp"}})
+
+	e := observerEngine(t, fakeObserver{id: "ports", err: errors.New("connection refused")}, &store)
+	res := e.Run(context.Background(), []plugin.Target{host("host:a")}, now.Add(time.Hour))
+
+	if len(res.Findings) != 0 {
+		t.Fatalf("a failed observation produced findings: %v", res.Findings)
+	}
+	if !res.Failed() {
+		t.Fatal("a failed observation was not recorded as a failure")
+	}
+	// The previous state must survive untouched.
+	snap, ok := store.Get("host:a", "ports")
+	if !ok || len(snap.Items) != 2 {
+		t.Fatalf("the previous observation was overwritten: %+v", snap)
+	}
+}
+
+// Without somewhere to remember the previous state, reporting every
+// observation as new would be worse than saying nothing.
+func TestObserversAreSkippedWithoutASnapshotStore(t *testing.T) {
+	e := observerEngine(t, fakeObserver{id: "ports", items: []string{"22/tcp"}}, nil)
+	e.Snapshots = nil
+
+	res := e.Run(context.Background(), []plugin.Target{host("host:a")}, now)
+	if len(res.Outcomes) != 0 || len(res.Findings) != 0 {
+		t.Fatalf("observers ran with no store: %+v", res)
 	}
 }

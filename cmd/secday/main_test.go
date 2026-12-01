@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -965,5 +966,124 @@ enrich:
 	}
 	if !strings.Contains(out.String(), "Environment file") {
 		t.Fatalf("the exposed file was not reported:\n%s", out.String())
+	}
+}
+
+// --- observers, end to end ------------------------------------------------
+
+// portProject writes a config whose only scanner is the port observer,
+// restricted to the given ports so the test does not scan the machine.
+func portProject(t *testing.T, ports string) string {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "secday.yaml"), `
+version: 1
+max_tier: 1
+targets:
+  - id: host:local
+    kind: host
+    ref: 127.0.0.1
+    labels:
+      ports: "`+ports+`"
+scanners:
+  - builtin:ports
+gate:
+  fail_on: high
+baseline: .secday/baseline.json
+waivers: .secday/waivers.yaml
+state: .secday/state.json
+snapshots: .secday/snapshots.json
+enrich:
+  enabled: false
+`)
+	return filepath.Join(dir, "secday.yaml")
+}
+
+func runCfg(t *testing.T, cfgPath string, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	full := append([]string{"scan", "-config", cfgPath, "-no-color"}, args...)
+	code := run(full, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+// A tool that greets a new installation with a hundred "this changed" alerts
+// gets switched off that afternoon.
+func TestFirstObservationIsSilentThenAChangeIsReported(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+
+	cfg := portProject(t, port)
+
+	// First run: the port is open, but there is nothing to compare against.
+	code, out, _ := runCfg(t, cfg)
+	if code != 0 {
+		t.Fatalf("the first observation produced findings: exit %d\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(cfg), ".secday", "snapshots.json")); err != nil {
+		t.Fatalf("nothing was recorded, so nothing will ever be comparable: %v", err)
+	}
+
+	// Close it. Now something moved.
+	ln.Close()
+
+	code, out, _ = runCfg(t, cfg)
+	if !strings.Contains(out, "stopped answering") {
+		t.Fatalf("a port closing was not reported:\n%s", out)
+	}
+	// Closing is medium, which is below the configured bar.
+	if code != 0 {
+		t.Fatalf("exit = %d; a closed port should be advisory here\n%s", code, out)
+	}
+}
+
+func TestOpenedPortBlocks(t *testing.T) {
+	// Observe with nothing listening first.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	ln.Close()
+
+	cfg := portProject(t, port)
+	if code, out, _ := runCfg(t, cfg); code != 0 {
+		t.Fatalf("first run exit = %d\n%s", code, out)
+	}
+
+	// Now open it.
+	ln2, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		t.Skipf("could not re-bind port %s: %v", port, err)
+	}
+	defer ln2.Close()
+
+	code, out, _ := runCfg(t, cfg)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 — a port opening is high\n%s", code, out)
+	}
+	if !strings.Contains(out, "opened since the last scan") {
+		t.Fatalf("the opened port was not reported:\n%s", out)
+	}
+}
+
+// Probing ports is active, so the default passive ceiling must not run it.
+func TestPortObserverNeedsTheTierRaised(t *testing.T) {
+	cfg := portProject(t, "22")
+	body := read(t, cfg)
+	write(t, cfg, strings.Replace(body, "max_tier: 1\n", "", 1))
+
+	code, out, _ := runCfg(t, cfg)
+	if code != 0 {
+		t.Fatalf("exit = %d at the passive ceiling\n%s", code, out)
+	}
+	// Nothing ran, so nothing was recorded.
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(cfg), ".secday", "snapshots.json"))
+	if err == nil && strings.Contains(string(raw), "ports") {
+		t.Fatalf("an active observer ran at the passive ceiling: %s", raw)
 	}
 }

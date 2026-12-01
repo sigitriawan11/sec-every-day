@@ -22,8 +22,10 @@ import (
 	"github.com/sigitriawan11/sec-every-day/pkg/scanner/dnsprobe"
 	execscan "github.com/sigitriawan11/sec-every-day/pkg/scanner/exec"
 	"github.com/sigitriawan11/sec-every-day/pkg/scanner/httpprobe"
+	"github.com/sigitriawan11/sec-every-day/pkg/scanner/portprobe"
 	"github.com/sigitriawan11/sec-every-day/pkg/scanner/tlsprobe"
 	"github.com/sigitriawan11/sec-every-day/pkg/secret"
+	"github.com/sigitriawan11/sec-every-day/pkg/snapshot"
 	"github.com/sigitriawan11/sec-every-day/pkg/state"
 )
 
@@ -123,6 +125,13 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 	}
 	stale := st.Stale(cfg.StaleAfter, now)
 
+	snaps, err := snapshot.Load(cfg.Resolve(cfg.Snapshots))
+	if err != nil {
+		fmt.Fprintf(stderr, "secday: %v\n", err)
+		return exitInternal
+	}
+	eng.Snapshots = &snaps
+
 	result := eng.Run(ctx, cfg.PluginTargets(), now)
 
 	base := baseline.Baseline{Version: baseline.Version}
@@ -175,6 +184,11 @@ func cmdScan(args []string, stdout, stderr io.Writer) int {
 	st.Record(result.Outcomes, now)
 	st.Forget(targetIDs)
 	if err := st.Save(cfg.Resolve(cfg.State)); err != nil {
+		fmt.Fprintf(stderr, "secday: %v\n", err)
+	}
+
+	snaps.Forget(targetIDs)
+	if err := snaps.Save(cfg.Resolve(cfg.Snapshots)); err != nil {
 		fmt.Fprintf(stderr, "secday: %v\n", err)
 	}
 
@@ -237,7 +251,13 @@ var builtins = map[string]func() plugin.Scanner{
 	"http-paths": func() plugin.Scanner { return httpprobe.NewPaths() },
 }
 
-// buildRegistry loads every configured scanner definition.
+// builtinObservers are the built-ins whose output is a change rather than a
+// verdict. See plugin.Observer.
+var builtinObservers = map[string]func() plugin.Observer{
+	"ports": func() plugin.Observer { return portprobe.New() },
+}
+
+// buildRegistry loads every configured scanner and observer.
 func buildRegistry(cfg config.Config) (*plugin.Registry, error) {
 	reg, err := plugin.NewRegistry(cfg.MaxTier)
 	if err != nil {
@@ -245,7 +265,28 @@ func buildRegistry(cfg config.Config) (*plugin.Registry, error) {
 	}
 
 	for _, ref := range cfg.Scanners {
-		s, err := loadScanner(cfg, ref)
+		if name, ok := strings.CutPrefix(ref, builtinPrefix); ok {
+			if makeScanner, known := builtins[name]; known {
+				if err := reg.RegisterScanner(makeScanner()); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if makeObserver, known := builtinObservers[name]; known {
+				if err := reg.RegisterObserver(makeObserver()); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			return nil, fmt.Errorf("unknown builtin %q (available: %s)",
+				name, strings.Join(builtinNames(), ", "))
+		}
+
+		sc, err := execscan.LoadConfig(cfg.Resolve(ref))
+		if err != nil {
+			return nil, err
+		}
+		s, err := execscan.New(sc)
 		if err != nil {
 			return nil, err
 		}
@@ -256,26 +297,12 @@ func buildRegistry(cfg config.Config) (*plugin.Registry, error) {
 	return reg, nil
 }
 
-func loadScanner(cfg config.Config, ref string) (plugin.Scanner, error) {
-	if name, ok := strings.CutPrefix(ref, builtinPrefix); ok {
-		make, known := builtins[name]
-		if !known {
-			return nil, fmt.Errorf("unknown builtin scanner %q (available: %s)",
-				name, strings.Join(builtinNames(), ", "))
-		}
-		return make(), nil
-	}
-
-	sc, err := execscan.LoadConfig(cfg.Resolve(ref))
-	if err != nil {
-		return nil, err
-	}
-	return execscan.New(sc)
-}
-
 func builtinNames() []string {
-	out := make([]string, 0, len(builtins))
+	out := make([]string, 0, len(builtins)+len(builtinObservers))
 	for name := range builtins {
+		out = append(out, builtinPrefix+name)
+	}
+	for name := range builtinObservers {
 		out = append(out, builtinPrefix+name)
 	}
 	sort.Strings(out)

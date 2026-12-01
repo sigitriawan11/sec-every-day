@@ -126,6 +126,9 @@ type Config struct {
 
 	// State remembers when each target last reported. See pkg/state.
 	State string `yaml:"state"`
+	// Snapshots remember what observers last saw, so a change can be noticed.
+	// See pkg/snapshot.
+	Snapshots string `yaml:"snapshots"`
 	// StaleAfter is how long a target may go without a successful scan before
 	// it is reported. Zero disables the check.
 	//
@@ -272,6 +275,9 @@ func (c *Config) Validate() error {
 	}
 	if c.State == "" {
 		c.State = ".secday/state.json"
+	}
+	if c.Snapshots == "" {
+		c.Snapshots = ".secday/snapshots.json"
 	}
 	return nil
 }

@@ -194,6 +194,7 @@ scanners:
 | `builtin:http` | passive | Security headers, cookie flags per cookie, CORS wildcard with credentials, version banners |
 | `builtin:http-paths` | **active** | Asks for `/.env`, `/.git/HEAD`, `/backup.sql` and similar |
 | `builtin:dns` | passive | SPF, DMARC, dangling CNAMEs, and DKIM selectors you name |
+| `builtin:ports` | **active** | Records which TCP ports answer, and reports what changed |
 
 `builtin:http-paths` is tier 1, so the default passive ceiling will not run
 it. Probing should be switched on deliberately, not inherited:
@@ -226,6 +227,38 @@ outside that rule deliberately: there is no catalogue to keep current, only
 protocol inspection the standard library already does, and wrapping an
 external tool would add a dependency to learn an expiry date the runtime hands
 us for free.
+
+### Change as a signal
+
+An open port is not a finding. An open port that was not there last week, and
+that nobody deployed, is.
+
+That shape fits more than ports — DNS records, certificate fingerprints,
+package sets, `authorized_keys`, cron entries are all lists that should only
+change when somebody changed them. So the comparison lives in the core rather
+than being written once per check: an observer reports what it sees, and
+`.secday/snapshots.json` remembers what it saw last time.
+
+```yaml
+max_tier: 1          # probing ports is active, and must be switched on
+targets:
+  - id: host:web01
+    kind: host
+    ref: web01.internal
+    labels:
+      ports: "9000,9001"   # added to the default list
+scanners:
+  - builtin:ports
+```
+
+A first observation never raises findings. Everything looks new the first
+time, and a tool that greets a new installation with a hundred "this changed"
+alerts gets switched off that afternoon.
+
+**The blind spot, stated plainly:** a host with Redis open to the world on the
+day it is first observed is not reported here, because nothing changed.
+Absolute checks on exposed data services are a different job and belong to
+v0.3.
 
 ### Prioritisation
 

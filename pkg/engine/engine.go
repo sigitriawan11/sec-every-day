@@ -16,6 +16,7 @@ import (
 	"github.com/sigitriawan11/sec-every-day/pkg/enrich"
 	"github.com/sigitriawan11/sec-every-day/pkg/finding"
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
+	"github.com/sigitriawan11/sec-every-day/pkg/snapshot"
 )
 
 // Lookup supplies exploitation context for a vulnerability identifier. It is
@@ -31,6 +32,12 @@ type Engine struct {
 	// Enrich adds KEV membership and EPSS scores to the priority calculation.
 	// Nil disables it.
 	Enrich Lookup
+
+	// Snapshots holds what observers saw last time. Nil disables observers
+	// entirely: without somewhere to remember the previous state there is
+	// nothing to compare against, and reporting every observation as new
+	// would be worse than saying nothing.
+	Snapshots *snapshot.Store
 
 	// Concurrency bounds simultaneous scans.
 	//
@@ -76,6 +83,11 @@ func (r Result) Failed() bool {
 type job struct {
 	target  plugin.Target
 	scanner plugin.Scanner
+}
+
+type watch struct {
+	target   plugin.Target
+	observer plugin.Observer
 }
 
 // Run scans every target with every scanner that applies to it.
@@ -141,6 +153,21 @@ func (e *Engine) Run(ctx context.Context, targets []plugin.Target, now time.Time
 		}(j)
 	}
 	wg.Wait()
+
+	// Observers run after the scanners, sequentially. They are few, they are
+	// cheap, and they write to the shared snapshot store — concurrency here
+	// would buy nothing and cost a mutex around every comparison.
+	if e.reg != nil && e.Snapshots != nil {
+		for _, t := range targets {
+			for _, o := range e.reg.ObserversFor(t) {
+				out, raws := e.observe(ctx, o, t, now)
+				outcomes = append(outcomes, out)
+				for _, r := range raws {
+					e.absorb(merged, r, t, now)
+				}
+			}
+		}
+	}
 
 	res := Result{Outcomes: outcomes}
 	for _, f := range merged {
@@ -210,4 +237,30 @@ func (r Result) Describe() string {
 		}
 	}
 	return fmt.Sprintf("%d scan(s), %d failed, %d finding(s)", len(r.Outcomes), failed, len(r.Findings))
+}
+
+// observe runs one observer and turns what moved into findings.
+func (e *Engine) observe(ctx context.Context, o plugin.Observer, t plugin.Target, now time.Time) (finding.ScanOutcome, []finding.Raw) {
+	out := finding.ScanOutcome{TargetID: t.ID, Scanner: o.Meta().ID, OK: true}
+
+	observations, err := o.Observe(ctx, t)
+	if err != nil {
+		// Nothing is recorded from a failed observation. Writing a partial
+		// one would make the next run report everything it could not reach
+		// as having disappeared.
+		out.OK = false
+		out.Err = err.Error()
+		return out, nil
+	}
+
+	var raws []finding.Raw
+	for _, obs := range observations {
+		fresh := snapshot.Snapshot{Kind: obs.Kind, TakenAt: now, Items: obs.Items}
+		change := e.Snapshots.Compare(t.ID, fresh)
+		if change.Reportable() {
+			raws = append(raws, o.Changed(t, change)...)
+		}
+		e.Snapshots.Put(t.ID, fresh)
+	}
+	return out, raws
 }
