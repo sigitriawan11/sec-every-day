@@ -1179,3 +1179,79 @@ func TestResumingWhenNotHaltedIsFine(t *testing.T) {
 		t.Fatalf("exit = %d: %s", code, errb.String())
 	}
 }
+
+// --- serve ----------------------------------------------------------------
+
+// The refusal from ADR-0004, reaching all the way to the command line.
+func TestServeRefusesToExposeItselfWithoutAToken(t *testing.T) {
+	p := newProject(t)
+	p.config(t, `
+server:
+  listen: 0.0.0.0:7777
+`)
+	var out, errb bytes.Buffer
+	code := run([]string{"serve", "-config", p.cfgPath()}, &out, &errb)
+
+	if code != exitUsage {
+		t.Fatalf("exit = %d, want a usage error\n%s", code, errb.String())
+	}
+	if !strings.Contains(errb.String(), "refusing") {
+		t.Fatalf("the refusal was not explained: %q", errb.String())
+	}
+	// The message has to say what to do instead.
+	if !strings.Contains(errb.String(), "127.0.0.1") {
+		t.Fatalf("the error does not offer an alternative: %q", errb.String())
+	}
+}
+
+func TestServeStartsAndStopsCleanly(t *testing.T) {
+	p := newProject(t)
+	p.config(t, `
+server:
+  listen: 127.0.0.1:0
+`)
+
+	// Serve blocks, so it runs in the background and is interrupted the way a
+	// real operator would interrupt it.
+	done := make(chan int, 1)
+	var out, errb bytes.Buffer
+	go func() {
+		done <- run([]string{"serve", "-config", p.cfgPath(), "-no-http"}, &out, &errb)
+	}()
+
+	// No schedule is configured, so the loop should report that and idle.
+	time.Sleep(300 * time.Millisecond)
+	proc, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proc.Signal(os.Interrupt); err != nil {
+		t.Skipf("cannot signal this process: %v", err)
+	}
+
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit = %d\n%s%s", code, out.String(), errb.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve did not stop on interrupt")
+	}
+}
+
+func TestServeRejectsAnImpossibleSchedule(t *testing.T) {
+	p := newProject(t)
+	p.config(t, `
+schedule:
+  rules:
+    - targets: ["repo:*"]
+      every: 1s
+`)
+	var out, errb bytes.Buffer
+	if code := run([]string{"serve", "-config", p.cfgPath()}, &out, &errb); code != exitUsage {
+		t.Fatalf("exit = %d, want a usage error for a one-second interval", code)
+	}
+	if !strings.Contains(errb.String(), "minimum") {
+		t.Fatalf("the error does not explain the limit: %q", errb.String())
+	}
+}

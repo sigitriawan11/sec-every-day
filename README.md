@@ -282,6 +282,44 @@ day it is first observed is not reported here, because nothing changed.
 Absolute checks on exposed data services are a different job and belong to
 v0.3.
 
+### The server
+
+```yaml
+server:
+  listen: 127.0.0.1:7777     # the default
+  # token: env:SECDAY_TOKEN  # required to bind anywhere else
+
+schedule:
+  rules:
+    - targets: ["repo:*"]
+      every: 6h
+    - targets: ["site:*"]
+      every: 1h
+      window: "01:00-05:00"   # optional, wraps around midnight
+```
+
+```sh
+secday serve                 # scheduled scans and the API
+secday serve -no-schedule    # API only
+secday serve -no-http        # scheduled scans only
+```
+
+**It refuses to bind anywhere but loopback without a token**, and that is a
+startup failure rather than a warning. This process holds credentials for
+every host it watches and a database that is an organised map of their
+weaknesses; an unauthenticated instance on a public address hands over both.
+Warnings get read after the incident.
+
+Normally that means a reverse proxy or an SSH tunnel in front. The built-in
+token exists so that somebody who does expose it directly is not unprotected,
+not to encourage it.
+
+The API is JSON: `/healthz` needs no token and reports nothing about the
+estate, `/api/findings`, `/api/outcomes`, and `/api/halt` do.
+
+Still to come in v0.2: the web UI, and Telegram long polling so Acknowledge
+and Snooze buttons work.
+
 ### The kill switch
 
 ```sh

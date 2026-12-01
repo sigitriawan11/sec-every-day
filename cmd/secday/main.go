@@ -30,6 +30,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdScan(args[1:], stdout, stderr)
 	case "notify-test":
 		return cmdNotifyTest(args[1:], stdout, stderr)
+	case "serve":
+		return cmdServe(args[1:], stdout, stderr)
 	case "halt":
 		return cmdHalt(args[1:], stdout, stderr)
 	case "resume":
@@ -55,6 +57,7 @@ USAGE
 
 COMMANDS
   scan         Scan the configured targets and apply the gate policy
+  serve        Run scheduled scans and serve the API
   notify-test  Send a synthetic message to every configured notifier
   halt         Stop all scanning (same effect as: touch .secday/HALT)
   resume       Permit scanning again

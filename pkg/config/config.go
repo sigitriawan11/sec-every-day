@@ -13,7 +13,9 @@ import (
 	"github.com/sigitriawan11/sec-every-day/pkg/finding"
 	"github.com/sigitriawan11/sec-every-day/pkg/halt"
 	"github.com/sigitriawan11/sec-every-day/pkg/plugin"
+	"github.com/sigitriawan11/sec-every-day/pkg/schedule"
 	"github.com/sigitriawan11/sec-every-day/pkg/secret"
+	"github.com/sigitriawan11/sec-every-day/pkg/server"
 	"gopkg.in/yaml.v3"
 )
 
@@ -120,6 +122,10 @@ type Config struct {
 	Scanners []string `yaml:"scanners"` // paths to scanner configs
 
 	Notifiers []Notifier `yaml:"notifiers"`
+
+	// Server and Schedule are only read by `secday serve`.
+	Server   server.Config     `yaml:"server"`
+	Schedule schedule.Schedule `yaml:"schedule"`
 
 	Enrich   Enrich `yaml:"enrich"`
 	Gate     Gate   `yaml:"gate"`
@@ -291,6 +297,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Halt == "" {
 		c.Halt = halt.Path(filepath.Dir(c.Store))
+	}
+	if c.Server.Listen == "" {
+		c.Server.Listen = server.DefaultListen
+	}
+	if err := c.Schedule.Validate(); err != nil {
+		return err
 	}
 	return nil
 }

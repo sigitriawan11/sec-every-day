@@ -192,3 +192,43 @@ func cmdNotifyTest(args []string, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+// notifyRun announces what a scheduled scan found.
+//
+// Unlike the CLI path, nobody is watching a terminal here, so a failure to
+// deliver is written loudly rather than left on stderr for somebody who is
+// not there. ADR-0004 makes this an event in the store; that part lands with
+// the rest of the server.
+func notifyRun(ctx context.Context, notifiers []plugin.Notifier, fresh []finding.Finding,
+	outcomes []finding.ScanOutcome, at time.Time, stderr io.Writer) {
+
+	if len(notifiers) == 0 {
+		return
+	}
+
+	var events []plugin.Event
+	for _, o := range outcomes {
+		if o.OK {
+			continue
+		}
+		target := plugin.Target{ID: o.TargetID}
+		events = append(events, plugin.Event{
+			Kind: plugin.EventScanFailed, At: at, Severity: finding.SeverityHigh,
+			Message: o.Scanner, Err: o.Err, Target: &target,
+		})
+	}
+	if len(fresh) > 0 {
+		events = append(events, plugin.Event{
+			Kind: plugin.EventFinding, At: at,
+			Severity: highestSeverity(fresh), Findings: fresh,
+		})
+	}
+
+	for _, ev := range events {
+		for _, n := range notifiers {
+			if err := n.Notify(ctx, ev); err != nil {
+				fmt.Fprintf(stderr, "secday: notification via %q failed: %v\n", n.Meta().ID, err)
+			}
+		}
+	}
+}
